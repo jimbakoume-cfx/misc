@@ -222,6 +222,7 @@ class AgentService : Service() {
             throw e
         }
         prefs.deviceToken = res.getString("deviceToken")
+        prefs.lastAppsHash = 0 // a newly enrolled phone sends its full app list at its first check-in
         prefs.deviceName = res.str("name")
         storeRest(prefs, res.optJSONObject("rest"))
         Log.i(TAG, "enrolled as ${prefs.deviceName}")

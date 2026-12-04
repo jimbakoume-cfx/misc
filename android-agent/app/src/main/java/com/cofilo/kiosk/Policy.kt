@@ -168,6 +168,7 @@ object Policy {
         Prefs(ctx).apply {
             deviceToken = ""
             enrollToken = ""
+            lastAppsHash = 0 // the next fleet has never seen this phone's app list
             allowedApps = emptyList()
             pinHash = ""
             released = false
