@@ -78,7 +78,7 @@ object Api {
      * Streams [url] into [dest] and returns its SHA-256. With [resume], bytes already in [dest] (a download the
      * network cut) are kept and only the rest is asked for; a server that ignores the range sends the whole file.
      */
-    fun download(url: String, dest: File, resume: Boolean = false): String {
+    fun download(url: String, dest: File, resume: Boolean = false, onProgress: ((done: Long, total: Long) -> Unit)? = null): String {
         val have = if (resume && dest.exists()) dest.length() else 0L
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
@@ -101,11 +101,16 @@ object Api {
             conn.inputStream.use { input ->
                 java.io.FileOutputStream(dest, append).use { out ->
                     val buf = ByteArray(64 * 1024)
+                    val start = if (append) have else 0L
+                    val total = conn.contentLengthLong.let { if (it > 0) start + it else -1L }
+                    var done = start; var told = 0L
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
                         md.update(buf, 0, n)
                         out.write(buf, 0, n)
+                        done += n
+                        if (onProgress != null && done - told >= 512 * 1024) { told = done; onProgress(done, total) }
                     }
                 }
             }

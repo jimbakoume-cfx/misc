@@ -99,6 +99,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        Prefs(this).let { if (it.enrolled || it.hasEnrollConfig) runCatching { AgentService.start(this) } }
         registerReceiver(stateReceiver, IntentFilter(Policy.ACTION_STATE_CHANGED), RECEIVER_NOT_EXPORTED)
         if (tempAllowed) {                // back from the Wi-Fi panel / dialer: close the lock-task loophole again
             tempAllowed = false
@@ -380,7 +381,13 @@ class MainActivity : Activity() {
                 setPadding(0, dp(12), 0, 0)
             })
             if (launch == null) {
-                tile.addView(Ui.text(this, tr("Not installed", "Non installée"), 12f, Ui.warn).apply { gravity = Gravity.CENTER })
+                val busy = AgentService.installProgress?.takeIf { it.first == pkg }
+                val state = when {
+                    busy == null -> tr("Not installed", "Non installée")
+                    busy.second < 0 -> tr("Downloading…", "Téléchargement…")
+                    else -> tr("Downloading ${busy.second}%", "Téléchargement ${busy.second} %")
+                }
+                tile.addView(Ui.text(this, state, 12f, Ui.warn).apply { gravity = Gravity.CENTER })
             }
             tile.setOnClickListener {
                 if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

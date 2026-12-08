@@ -1,0 +1,24 @@
+Package:            com.cofilo.kiosk
+App name:           Confiance Kiosk
+Admin component:    com.cofilo.kiosk/.AdminReceiver
+Version:            1.4.19 (code 32)
+Cert SHA-256 (QR):  EJvptcdLfPrGnpfbPlDgiVHwepjDE7u7GguXY5LQAbA
+Signed with:        kiosk-release-2026-11.keystore (alias kiosk), created 2026-11-24
+SHA-256 (APK):      792842105e04b5e29011dc6391dd4921d84c080acfaf69306f519625ca9fa31d
+Changes since 1.4.15 (1.4.16 to 1.4.18 were test builds on one phone):
+  Live map: while the map is open on the dashboard and location reporting is on, the phone listens to its positioning
+  sources continuously and posts each new position on its own (kiosk_position), screen off included
+  (ACCESS_BACKGROUND_LOCATION, "location" foreground-service type, service restarted whenever the kiosk is on screen).
+  Positions never go back in time and carry speed and bearing; a parked phone repeats its position every 5 s.
+  With reporting on, the phone's Location switch is turned on and the driver cannot turn it off.
+  Slow or unstable networks: apps are downloaded on their own thread, so check-ins and commands keep working during a
+  long download, and the tile shows "Downloading 45%"; a download that was cut is continued after 3 minutes instead of
+  an hour (the kiosk's own update too); a check-in that fails is retried after 15 s, 30 s, 1 min, 2 min, then every
+  5 min instead of at the next normal check-in.
+  status.loc reports what the phone allows (permissions, service type, sources, battery exemption, screen).
+  A phone that is set up again sends its app list.
+Rollout:            2026-12-08: Driver-003 only, at the fleet owner's request, with automatic updates off. A phone set
+                    up that day received the then-latest test build (1.4.17) from the setup tool.
+Measured on Driver-003 (Galaxy A17, Android 16, lying indoors on Wi-Fi): a position every 3 to 5 s at 14-20 m, the
+                    same with the screen on and with the screen locked; about 1 s behind real time. Not yet measured
+                    outdoors or while driving.
