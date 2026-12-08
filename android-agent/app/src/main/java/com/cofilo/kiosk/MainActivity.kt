@@ -616,8 +616,8 @@ class MainActivity : Activity() {
                    "• les données mobiles et Wi-Fi consommées, par rapport au budget mensuel de la flotte"),
                 tr("• the phone's identifiers (IMEI, SIM) once at setup, and when the SIM card changes",
                    "• les identifiants du téléphone (IMEI, SIM) une fois à l'installation, et lorsque la carte SIM change"),
-                if (p.reportLocation) tr("• its position at every check-in (location reporting is ON for this fleet)",
-                                         "• sa position à chaque connexion (la localisation est ACTIVÉE pour cette flotte)")
+                if (p.reportLocation) tr("• its position at every check-in, and every second while dispatch is watching the live map, screen off included (location reporting is ON for this fleet)",
+                                         "• sa position à chaque connexion, et chaque seconde pendant que le dispatch regarde la carte en direct, écran éteint compris (la localisation est ACTIVÉE pour cette flotte)")
                 else tr("• its position only when an administrator asks to locate it (location reporting is OFF)",
                         "• sa position uniquement lorsqu'un administrateur demande de le localiser (la localisation est DÉSACTIVÉE)"),
                 tr("Nothing else: no messages, calls, photos or browsing are read.",

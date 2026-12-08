@@ -29,6 +29,7 @@ object Policy {
     private val RUNTIME_PERMISSIONS = listOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.ACCESS_COARSE_LOCATION,
+        Manifest.permission.ACCESS_BACKGROUND_LOCATION, // position with the screen off (live map)
         Manifest.permission.READ_PHONE_STATE,
         Manifest.permission.READ_PHONE_NUMBERS,
     )
@@ -279,6 +280,19 @@ object Policy {
             if (ok) changed = true
         }
         return changed
+    }
+
+    /**
+     * Location reporting on for the fleet: the phone's Location switch is turned on and the driver cannot turn it off.
+     * Off: the driver is free to change it again. Device owner only; anything refused by the phone is ignored.
+     */
+    fun enforceLocation(ctx: Context, on: Boolean) {
+        if (!isOwner(ctx)) return
+        val dpm = dpm(ctx); val admin = admin(ctx)
+        if (on) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) runCatching { dpm.setLocationEnabled(admin, true) }
+            runCatching { dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION) }
+        } else runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION) }
     }
 
     // ---- the phone's scan of new apps (Google Play Protect) ----

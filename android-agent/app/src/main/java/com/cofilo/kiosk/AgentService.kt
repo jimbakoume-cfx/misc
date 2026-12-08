@@ -53,6 +53,83 @@ class AgentService : Service() {
     private var lastPolicyVersion = -1
     /** Non-fatal problem met inside the current tick (managed-app install); becomes `status.lastError`. */
     @Volatile private var tickError = ""
+    // Live map: while somebody watches it on the dashboard (and only when location reporting is on for the fleet),
+    // every check-in answer carries {sec, every}. Until [liveUntil] (elapsed-realtime ms) the phone checks in every
+    // [liveEveryMs] with a fresh position; the server stops sending it when the map is closed, and the phone goes
+    // back to its normal rhythm by itself.
+    @Volatile private var liveUntil = 0L
+    @Volatile private var liveEveryMs = 1_000L
+    @Volatile private var fgsHasLocation = false
+    @Volatile private var liveThread: Thread? = null
+    private fun liveNow() = android.os.SystemClock.elapsedRealtime() < liveUntil
+    private fun liveRunning() = liveThread?.isAlive == true
+
+    /** Reads the {sec, every} a server answer carries; absent means "stop". */
+    private fun noteLive(res: JSONObject) {
+        val live = res.optJSONObject("live")
+        if (live != null && live.optInt("sec", 0) > 0) {
+            liveUntil = android.os.SystemClock.elapsedRealtime() + minOf(live.optInt("sec", 0), 120) * 1000L
+            liveEveryMs = live.optInt("every", 1).coerceIn(1, 60) * 1000L
+        } else liveUntil = 0L
+    }
+
+    /**
+     * One position a second while the live map is watched. The GPS is listened to continuously (it gives one fix a
+     * second at best) and each new fix is posted on its own, without a full check-in. Ends by itself when the server
+     * stops asking, the network is gone for a while, or the service stops. Nothing in here may take the service down.
+     */
+    private fun startLive(prefs: Prefs) {
+        if (liveRunning() || !prefs.hasRest || !prefs.reportLocation || !DeviceInfo.hasLocationPermission(this)) return
+        if (!fgsHasLocation) main.post { runCatching { startForegroundCompat() } }
+        liveThread = thread(name = "kiosk-live", isDaemon = true) {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val gps = android.os.HandlerThread("kiosk-gps").apply { start() }
+            val latest = java.util.concurrent.atomic.AtomicReference<android.location.Location?>(null)
+            val listener = android.location.LocationListener { l ->
+                // Several sources answer: keep a fix unless it is clearly worse than a recent one.
+                val cur = latest.get()
+                val newer = cur == null || l.elapsedRealtimeNanos - cur.elapsedRealtimeNanos > 3_000_000_000L
+                if (newer || !l.hasAccuracy() || !cur!!.hasAccuracy() || l.accuracy <= cur.accuracy * 1.5f) latest.set(l)
+            }
+            try {
+                val providers = buildList {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) add(android.location.LocationManager.FUSED_PROVIDER)
+                    add(android.location.LocationManager.GPS_PROVIDER); add(android.location.LocationManager.NETWORK_PROVIDER)
+                }.filter { runCatching { lm?.isProviderEnabled(it) == true }.getOrDefault(false) }
+                @Suppress("MissingPermission")
+                for (p in providers) runCatching { lm?.requestLocationUpdates(p, 1000L, 0f, listener, gps.looper) }
+                var sentAt = 0L; var failures = 0; var quiet = 0
+                while (running && liveNow() && failures < 20) {
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val fix = latest.get()
+                    var position: JSONObject? = if (fix != null && fix.time != sentAt) DeviceInfo.toJson(fix) else null
+                    // Nothing new from the listeners for a few seconds (indoors, just started): ask the way Locate does.
+                    if (position != null) quiet = 0
+                    else if (++quiet >= 4) {
+                        quiet = 0
+                        position = runCatching { DeviceInfo.freshLocation(this, 2_500) }.getOrNull()?.takeIf { it.optLong("at") != sentAt }
+                    }
+                    if (position != null) {
+                        try {
+                            noteLive(Api.rpc(prefs.restUrl, "kiosk_position", JSONObject().put("token", prefs.deviceToken).put("location", position), prefs.restKey, 6_000))
+                            sentAt = position.optLong("at"); failures = 0
+                        } catch (t: Throwable) {
+                            failures++
+                            if (t is Api.ApiException && (t.code == 401 || t.code == 404)) break // not known to the server (any more)
+                        }
+                    }
+                    val left = liveEveryMs - (android.os.SystemClock.elapsedRealtime() - t0)
+                    if (left > 0) Thread.sleep(left)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "live positions stopped: ${t.message}")
+            } finally {
+                runCatching { lm?.removeUpdates(listener) }
+                runCatching { gps.quitSafely() }
+                liveThread = null
+            }
+        }
+    }
 
     private val main = Handler(Looper.getMainLooper())
     private var ringer: MediaPlayer? = null
@@ -130,8 +207,14 @@ class AgentService : Service() {
             .setContentText("Device management active")
             .setOngoing(true)
             .build()
-        if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(1, n)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            // "location" lets the live map work with the screen off. Android refuses that type while the permission
+            // is not granted yet (first start after setup): then the service starts as before and is upgraded later.
+            val withLocation = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            val ok = DeviceInfo.hasLocationPermission(this) && runCatching { startForeground(1, n, withLocation) }.isSuccess
+            if (!ok) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            fgsHasLocation = ok
+        } else startForeground(1, n)
     }
 
     private fun loop() {
@@ -154,6 +237,7 @@ class AgentService : Service() {
             // Not enrolled yet: retry quickly. Enrolled: normal interval; with the live channel up it is only a safety net.
             val waitMs = when {
                 !prefs.enrolled -> RETRY_MS
+                liveNow() && !liveRunning() -> maxOf(liveEveryMs, 10_000L)
                 PushClient.connected -> maxOf(prefs.pushIntervalSec, prefs.intervalSec) * 1000L
                 else -> prefs.intervalSec * 1000L
             }
@@ -254,11 +338,13 @@ class AgentService : Service() {
         runCatching { DeviceInfo.appUsage(this, prefs) }.getOrNull()?.let { usage.put("appUsage", it) }
         if (usage.length() > 0) body.put("usage", usage)
 
-        // Location: fresh fix after a `locate` command, last known fix when the policy asks for it.
+        // Location: fresh fix after a `locate` command or while the live map is being watched, last known fix
+        // otherwise when the policy asks for it.
         val locate = prefs.pendingLocate
         val location = runCatching {
             when {
                 locate -> DeviceInfo.freshLocation(this)
+                prefs.reportLocation && liveNow() -> DeviceInfo.freshLocation(this, 4_000)
                 prefs.reportLocation -> DeviceInfo.lastKnownLocation(this)
                 else -> null
             }
@@ -266,6 +352,8 @@ class AgentService : Service() {
         if (location != null) body.put("location", location)
 
         val res = send(prefs, body)
+
+        if (!liveRunning() || res.optJSONObject("live") != null) noteLive(res)
 
         prefs.lastCheckIn = System.currentTimeMillis()
         if (body.has("apps")) prefs.lastAppsHash = hash
@@ -279,6 +367,8 @@ class AgentService : Service() {
         if (policy != null) applyPolicy(prefs, policy)
         val cmds = res.optJSONArray("commands")
         if (cmds != null) for (i in 0 until cmds.length()) handleCommand(prefs, cmds.getJSONObject(i))
+        // After the policy (it says whether reporting is on) and before any long app download.
+        if (liveNow()) runCatching { startLive(prefs) }
         if (policy != null) maintainApps(prefs, policy.optJSONArray("installApps"))
     }
 
@@ -322,7 +412,10 @@ class AgentService : Service() {
         prefs.pushIntervalSec = p.optInt("pushIntervalSec", 1800)
         prefs.driverWifi = p.optBoolean("driverWifi", true)
         prefs.dispatchPhone = p.str("dispatchPhone").trim()
-        prefs.reportLocation = p.optBoolean("reportLocation", false)
+        p.optBoolean("reportLocation", false).let { on ->
+            if (on != prefs.reportLocation || on) runCatching { Policy.enforceLocation(this, on) }
+            prefs.reportLocation = on
+        }
         prefs.dataBudgetMb = p.optInt("dataBudgetMb", 0)
         prefs.updateInfo = p.optJSONObject("update")?.toString() ?: ""
 

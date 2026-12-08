@@ -17,14 +17,14 @@ object Api {
 
     fun post(
         base: String, path: String, body: JSONObject, deviceToken: String? = null,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String> = emptyMap(), timeoutMs: Int = 0
     ): JSONObject {
         if (!base.startsWith("https://")) throw ApiException(0, "Server address must start with https://")
         val conn = URL(base.trimEnd('/') + path).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
+            conn.connectTimeout = if (timeoutMs > 0) timeoutMs else 15_000
+            conn.readTimeout = if (timeoutMs > 0) timeoutMs else 30_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
             conn.setRequestProperty("Accept", "application/json")
@@ -49,8 +49,8 @@ object Api {
     }
 
     /** `POST {restUrl}/rpc/{fn}` with the Supabase publishable key. PostgREST returns the function's jsonb as the body. */
-    fun rpc(restUrl: String, fn: String, body: JSONObject, apiKey: String): JSONObject =
-        post(restUrl, "/rpc/$fn", body, headers = mapOf("apikey" to apiKey))
+    fun rpc(restUrl: String, fn: String, body: JSONObject, apiKey: String, timeoutMs: Int = 0): JSONObject =
+        post(restUrl, "/rpc/$fn", body, headers = mapOf("apikey" to apiKey), timeoutMs = timeoutMs)
 
     /**
      * True when a REST failure should make the caller retry on `serverUrl`: an unreachable/misconfigured REST

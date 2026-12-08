@@ -640,6 +640,37 @@ export function createApp(deps: Deps): (req: Request) => Promise<Response> {
     return out;
   });
 
+  // Live map. Each call keeps "live_until" 45 s ahead, so phones keep sending fresh positions only while somebody
+  // is looking (the dashboard asks every few seconds). Opening the map is written to the activity log. The positions
+  // themselves travel beside this function, one a second: phones post them to the kiosk_position SQL function and the
+  // dashboard reads them from kiosk_positions with the key handed out here (a new one each time the map is opened).
+  const LIVE_WINDOW_MS = 45_000;
+  add("GET", "/api/live", "read", async (c) => {
+    const on = (await setting("report_location", "0")) === "1";
+    if (on) {
+      const prev = num((await get("SELECT value FROM settings WHERE key='live_until'"))?.value);
+      await run("INSERT INTO settings(key,value) VALUES('live_until',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", String(now() + LIVE_WINDOW_MS));
+      if (prev < now()) {
+        await setSetting("live_key", randomToken(24));
+        await audit(who(c), "live-map", "opened"); await wakeAll(); // starting: every phone is told at once
+      } else await pingFleet(); // running: also reaches phones that came online since (at most one ping every 30 s)
+    }
+    const liveKey = on ? String((await get("SELECT value FROM settings WHERE key='live_key'"))?.value ?? "") : "";
+    const rows = await all("SELECT d.id,d.name,d.driver_name,d.vehicle,d.status,d.last_seen,d.approved,d.lost_mode, CASE WHEN p.seen > COALESCE(d.last_seen, 0) THEN p.loc ELSE d.last_location END AS last_location FROM devices d LEFT JOIN device_positions p ON p.device_id=d.id ORDER BY d.name");
+    return {
+      reportLocation: on, now: now(), everySec: Math.min(Math.max(num(await setting("live_every_sec"), 1), 1), 60),
+      feed: on && pushOn && liveKey ? { url: `${supabaseUrl}/rest/v1/rpc/kiosk_positions`, key: supabaseKey, token: liveKey } : null,
+      devices: rows.map((d) => {
+        const st = json(d.status, {});
+        return {
+          id: d.id, name: d.name, driverName: d.driver_name ?? "", vehicle: d.vehicle ?? "", state: statusOf(d), lastSeen: d.last_seen,
+          battery: st.battery ?? null, charging: !!st.charging, network: st.network ?? null, lostMode: !!d.lost_mode, approved: !!d.approved,
+          canLive: num(st.agentVersionCode) >= 29, location: json(d.last_location, null),
+        };
+      }),
+    };
+  });
+
   const deviceOr404 = async (id: string) => {
     const d = await get("SELECT * FROM devices WHERE id=?", Number(id));
     if (!d) throw new HttpError(404, "Not found");
