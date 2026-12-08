@@ -553,6 +553,67 @@ test("an app too big for one stored file is kept in pieces and handed to phones 
   assert.equal((await s.call("GET", `/apk/${sha}.apk`)).status, 404);
 });
 
+test("live map: phones are asked for fresh positions only while the map is open and location reporting is on", async () => {
+  const s = await makeApp();
+  const code = (await s.call("POST", "/api/enroll-tokens", { token: s.admin, body: { label: "Van" } })).body.token;
+  const dev = (await s.call("POST", "/api/device/enroll", { body: { enrollToken: code, androidId: "live-1", model: "SM-A175F" } })).body;
+  await s.call("POST", "/api/devices/approve-all", { token: s.admin, body: {} });
+  const beat = (location?: unknown) => s.call("POST", "/api/device/heartbeat", { token: dev.deviceToken, body: { status: { agentVersionCode: 29, battery: 80 }, location } });
+
+  // reporting off (the default): the map answers, nothing is asked of the phones
+  assert.equal((await s.call("GET", "/api/live")).status, 401);
+  let live = (await s.call("GET", "/api/live", { token: s.admin })).body;
+  assert.equal(live.reportLocation, false);
+  assert.equal((await beat()).body.live, null);
+
+  // reporting on, map not open: still nothing
+  assert.equal((await s.call("PUT", "/api/settings", { token: s.admin, body: { reportLocation: true } })).status, 200);
+  assert.equal((await beat()).body.live, null);
+
+  // map open: the next check-in is told to keep sending for the window that is left, every 10 seconds
+  live = (await s.call("GET", "/api/live", { token: s.admin })).body;
+  assert.equal(live.reportLocation, true);
+  const hb = (await beat({ lat: 4.05, lon: 9.7, accuracy: 12, at: Date.now(), speed: 8.3 })).body;
+  assert.ok(hb.live.sec > 30 && hb.live.sec <= 45, JSON.stringify(hb.live));
+  assert.equal(hb.live.every, 1);
+  live = (await s.call("GET", "/api/live", { token: s.admin })).body;
+  const d = live.devices[0];
+  assert.deepEqual([d.canLive, d.location.lat, d.location.lon, d.location.speed, d.battery], [true, 4.05, 9.7, 8.3, 80]);
+
+  // one position a second travels beside the check-ins: stored in its own small row, read back with the map's key
+  const rpc = async (sql: string, args: unknown[]) => { try { return ((await s.pg.query(sql, args)).rows[0] as any).r; } catch (e: any) { return { error: e.code }; } };
+  const pos = (token: string, loc: unknown) => rpc("SELECT kiosk_position($1, $2::jsonb) r", [token, JSON.stringify(loc)]);
+  const key = ((await s.pg.query("SELECT value FROM settings WHERE key='live_key'")).rows[0] as any).value as string;
+  assert.ok(key.length >= 24);
+  const sent = await pos(dev.deviceToken, { lat: 4.0512, lon: 9.7011, accuracy: 6, at: Date.now(), speed: 11.2, bearing: 80 });
+  assert.equal(sent.live.every, 1);
+  assert.equal((await pos("not-a-phone", { lat: 1, lon: 1 })).error, "PT401");
+  const feed = await rpc("SELECT kiosk_positions($1) r", [key]);
+  assert.deepEqual([feed.positions.length, feed.positions[0].id, feed.positions[0].loc.lat, feed.positions[0].loc.speed], [1, d.id, 4.0512, 11.2]);
+  assert.equal((await rpc("SELECT kiosk_positions($1) r", ["wrong-key"])).error, "PT403");
+  assert.equal((await rpc("SELECT kiosk_positions($1) r", [""])).error, "PT403");
+  // the map shows the newest of the two sources
+  live = (await s.call("GET", "/api/live", { token: s.admin })).body;
+  assert.equal(live.devices[0].location.lat, 4.0512);
+  assert.equal(live.feed, null); // no instant channel configured in this test set-up, so no direct feed is offered
+
+  // opening the map is logged once per viewing, not at every refresh
+  const opened = (await s.call("GET", "/api/audit?q=live-map", { token: s.admin })).body;
+  assert.equal(opened.length, 1);
+
+  // map closed (the window ran out): phones are released; switching reporting off releases them at once
+  await s.pg.query("UPDATE settings SET value='1' WHERE key='live_until'");
+  assert.equal((await beat()).body.live, null);
+  // ... positions are no longer kept nor readable, and the phone is told to stop
+  assert.equal((await pos(dev.deviceToken, { lat: 9, lon: 9, at: Date.now() })).live, null);
+  assert.equal(((await s.pg.query("SELECT loc::jsonb->>'lat' lat FROM device_positions")).rows[0] as any).lat, "4.0512");
+  assert.equal((await rpc("SELECT kiosk_positions($1) r", [key])).error, "PT403");
+  await s.call("GET", "/api/live", { token: s.admin });
+  assert.ok((await beat()).body.live);
+  await s.call("PUT", "/api/settings", { token: s.admin, body: { reportLocation: false } });
+  assert.equal((await beat()).body.live, null);
+});
+
 test("instant push is optional: no config means no channel, and a failing Supabase never breaks the dashboard", async () => {
   const off = await makeApp();
   await off.call("PUT", "/api/settings", { token: off.admin, body: { requireApproval: false } });

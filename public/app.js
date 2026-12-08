@@ -154,7 +154,7 @@ const skForm = () => `<div class="grid g2">${[0, 1].map(() => `<div class="card 
 // Ordered by how often each page is used: daily work first, rules next, the technical corner last. "My account"
 // lives on the name at the bottom of the menu.
 const NAV = [
-  [null, [["overview", "nav.overview", "grid"], ["devices", "nav.devices", "phone"], ["provision", "nav.provision", "plus"]]],
+  [null, [["overview", "nav.overview", "grid"], ["devices", "nav.devices", "phone"], ["live", "nav.live", "pin"], ["provision", "nav.provision", "plus"]]],
   ["nav.rules", [["apps", "nav.apps", "layers"]]],
   ["nav.system", [["releases", "nav.releases", "pkg"], ["settings", "nav.settings", "sliders"], ["audit", "nav.audit", "activity"]]],
 ];
@@ -866,6 +866,153 @@ pages.provision = {
     $$("[data-copy]").forEach((b) => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast(t("common.copied")); } catch { toast(b.dataset.copy); } });
     $$("[data-qr]").forEach((b) => b.onclick = () => showQr(b.dataset.qr, b));
     $$("[data-rm]").forEach((b) => b.onclick = async () => { if (await ask({ title: t("p.del.ask"), body: t("p.del.p"), ok: t("common.delete"), danger: true })) { await api("DELETE", `/api/enroll-tokens/${encodeURIComponent(b.dataset.rm)}`).catch(fail); refresh(); } });
+  },
+};
+
+// ---------- Live map: where every phone is, one position a second while the page is open ----------
+// The page draws itself once, then moves the markers in place: redrawing it would reset the map under the person's
+// hand. Two questions are asked: every few seconds "who is in the fleet and how are they" (this is also what keeps
+// the phones sending, so it stops when the page is left or the tab is hidden, and the phones go back to their normal
+// rhythm within a minute), and every second "where is everybody" on the direct feed. A GPS gives one position a
+// second at best, so each marker glides to its new position during that second instead of jumping.
+const lv = { map: null, timer: null, feedTimer: null, marks: new Map(), rings: new Map(), trails: new Map(), follow: null, data: null, busy: false, feedBusy: false, lost: false, sig: "" };
+const LIVE_FRESH_S = 20, LIVE_EVERY_MS = 8000, LIVE_FEED_MS = 1000;
+const lvPos = (d) => (d.location && Number.isFinite(Number(d.location.lat)) && Number.isFinite(Number(d.location.lon)) ? [Number(d.location.lat), Number(d.location.lon)] : null);
+const lvAge = (d, now) => (d.location?.at ? Math.max(0, (now - d.location.at) / 1000) : Infinity);
+const lvKind = (d, now) => !lvPos(d) ? "none" : d.lostMode ? "lost" : lvAge(d, now) < LIVE_FRESH_S ? "live" : lvAge(d, now) < 900 ? "recent" : "old";
+const lvName = (d) => d.driverName || d.name;
+function liveStop() {
+  clearInterval(lv.timer); lv.timer = null; clearInterval(lv.feedTimer); lv.feedTimer = null; lv.feedBusy = false; lv.sig = "";
+  if (lv.map) { try { lv.map.remove(); } catch { /* already gone */ } lv.map = null; }
+  lv.marks.clear(); lv.rings.clear(); lv.trails.clear(); lv.follow = null; lv.busy = false;
+}
+function liveStart(d) {
+  liveStop();
+  const el = $("#liveMap"); if (!el || !window.L) return;
+  lv.map = L.map(el, { zoomControl: true }); OSM().addTo(lv.map);
+  lv.map.on("dragstart", () => { if (lv.follow != null) { lv.follow = null; liveList(true); } });
+  // Zooming re-places every marker at once: that must not be animated like a movement.
+  lv.map.on("zoomstart", () => el.classList.add("lvzoom")); lv.map.on("zoomend", () => setTimeout(() => el.classList.remove("lvzoom"), 80));
+  const pts = d.devices.map(lvPos).filter(Boolean);
+  if (pts.length) lv.map.fitBounds(L.latLngBounds(pts).pad(0.25), { maxZoom: 15, animate: false }); else lv.map.setView([5.6, 12.3], 6);
+  setTimeout(() => lv.map?.invalidateSize(), 60);
+  liveDraw(d);
+  lv.timer = setInterval(liveTick, d.feed ? LIVE_EVERY_MS : 5000);
+  lv.feedTimer = setInterval(liveFeed, LIVE_FEED_MS);
+}
+/** Once a second: the newest position of every phone, straight from the database's REST address. */
+async function liveFeed() {
+  if (tab !== "live" || !$("#liveMap")) return liveStop();
+  const f = lv.data?.feed;
+  if (!f || document.visibilityState !== "visible" || lv.feedBusy) return;
+  lv.feedBusy = true;
+  try {
+    const r = await fetch(f.url, { method: "POST", headers: { apikey: f.key, "content-type": "application/json" }, body: JSON.stringify({ key: f.token }), signal: AbortSignal.timeout(4000) });
+    if (r.status === 403) { lv.data.feed = null; liveTick(); return; } // the map was closed meanwhile: ask for a new key
+    if (!r.ok) return;
+    const j = await r.json(); if (tab !== "live" || !lv.map || !lv.data) return;
+    for (const p of j.positions ?? []) {
+      const dev = lv.data.devices.find((x) => x.id === p.id);
+      if (dev && p.loc && (p.loc.at ?? 0) >= (dev.location?.at ?? 0)) dev.location = p.loc;
+    }
+    lv.data.now = j.now ?? Date.now(); lv.lost = false;
+    liveDraw(lv.data);
+  } catch { /* a missed second is not worth a message: the next one follows */ }
+  finally { lv.feedBusy = false; }
+}
+async function liveTick() {
+  if (tab !== "live" || !$("#liveMap")) return liveStop();
+  if (document.visibilityState !== "visible" || lv.busy) return;
+  lv.busy = true;
+  try {
+    const d = await api("GET", "/api/live"); lv.lost = false;
+    if (tab !== "live" || !lv.map) return;
+    // keep a position the one-second feed delivered after this answer was prepared
+    for (const dev of d.devices) { const cur = lv.data?.devices.find((x) => x.id === dev.id)?.location; if (cur && (cur.at ?? 0) > (dev.location?.at ?? 0)) dev.location = cur; }
+    liveDraw(d);
+  }
+  catch { lv.lost = true; liveChip(); }
+  finally { lv.busy = false; }
+}
+function liveDraw(d) {
+  lv.data = d; pageData.live = d;
+  const seen = new Set();
+  for (const dev of d.devices) {
+    const p = lvPos(dev); if (!p) continue;
+    seen.add(dev.id);
+    const kind = lvKind(dev, d.now), html = `<span class="lvpin ${kind}"><i></i><b>${esc(lvName(dev))}</b></span>`;
+    let m = lv.marks.get(dev.id);
+    if (!m) {
+      m = L.marker(p, { icon: L.divIcon({ className: "lvmark", html, iconSize: [0, 0] }), keyboard: false }).addTo(lv.map);
+      m.on("click", () => liveSelect(dev.id)); m._html = html; lv.marks.set(dev.id, m);
+    } else { m.setLatLng(p); if (m._html !== html) { m.setIcon(L.divIcon({ className: "lvmark", html, iconSize: [0, 0] })); m._html = html; } }
+    m.setZIndexOffset(kind === "live" ? 500 : 0);
+    // how precise the position is, shown only while it is live
+    const acc = Number(dev.location.accuracy) || 0; let ring = lv.rings.get(dev.id);
+    if (kind === "live" && acc > 15) { if (ring) { ring.setLatLng(p); ring.setRadius(acc); } else lv.rings.set(dev.id, L.circle(p, { radius: acc, color: "#175cd3", weight: 1, fillColor: "#175cd3", fillOpacity: 0.1, interactive: false }).addTo(lv.map)); }
+    else if (ring) { ring.remove(); lv.rings.delete(dev.id); }
+    // the path travelled since this page was opened
+    if (kind === "live") {
+      let tr = lv.trails.get(dev.id);
+      if (!tr) { tr = L.polyline([p], { color: "#175cd3", weight: 3, opacity: 0.55, interactive: false }).addTo(lv.map); lv.trails.set(dev.id, tr); }
+      else { const pts = tr.getLatLngs(), last = pts[pts.length - 1]; if (lv.map.distance(last, p) > 8) { tr.addLatLng(p); if (pts.length > 600) tr.setLatLngs(tr.getLatLngs().slice(-500)); } }
+    }
+  }
+  for (const [id, m] of lv.marks) if (!seen.has(id)) { m.remove(); lv.marks.delete(id); lv.rings.get(id)?.remove(); lv.rings.delete(id); lv.trails.get(id)?.remove(); lv.trails.delete(id); }
+  if (lv.follow != null) { const f = d.devices.find((x) => x.id === lv.follow), p = f && lvPos(f); if (p) lv.map.panTo(p, { animate: true, duration: 1, easeLinearity: 1 }); else lv.follow = null; }
+  liveList(); liveChip();
+}
+function liveChip() {
+  const chip = $("#lvChip"); if (!chip || !lv.data) return;
+  const n = lv.data.devices.filter((x) => lvKind(x, lv.data.now) === "live").length;
+  chip.className = `livechip ${lv.lost ? "bad" : n ? "on" : ""}`;
+  $("#lvChipT").textContent = lv.lost ? t("lv.chip.lost") : !lv.data.reportLocation ? t("lv.chip.off") : n ? t("lv.chip.live", { n }) : t("lv.chip.none");
+}
+function liveSelect(id) {
+  const d = lv.data?.devices.find((x) => x.id === id), p = d && lvPos(d); if (!p || !lv.map) return;
+  lv.follow = id; lv.map.flyTo(p, Math.max(lv.map.getZoom(), 16), { duration: 0.6 }); liveList(true);
+}
+/** The list is rebuilt only when its shape changes; in between, only the status lines are rewritten (once a second). */
+function liveList(force = false) {
+  const box = $("#lvList"), d = lv.data; if (!box || !d) return;
+  const order = { live: 0, lost: 1, recent: 2, old: 3, none: 4 };
+  const rows = d.devices.map((x) => ({ x, k: lvKind(x, d.now) })).sort((a, b) => order[a.k] - order[b.k] || lvName(a.x).localeCompare(lvName(b.x)));
+  const sig = JSON.stringify([rows.map((r) => [r.x.id, r.k, r.x.state, r.x.approved, lvName(r.x), r.x.vehicle]), lv.follow, d.reportLocation, me?.role]);
+  const line = ({ x, k }) => {
+    if (k === "live") { const v = Number(x.location.speed); return `<b class="lvlive">${t("lv.st.live")}</b>${Number.isFinite(v) ? ` · ${v * 3.6 >= 3 ? t("lv.st.moving", { n: Math.round(v * 3.6) }) : t("lv.st.stopped")}` : ""}`; }
+    if (k !== "none") return (k === "lost" ? `<b style="color:var(--bad)">${t("state.lost")}</b> · ` : "") + t("lv.st.last", { ago: ago(x.location.at) });
+    return !x.approved ? t("lv.st.pending") : x.state === "offline" ? t("lv.st.offline") : !d.reportLocation ? t("lv.st.off") : t("lv.st.wait");
+  };
+  const text = (r) => line(r) + (r.k !== "none" && r.x.state === "offline" ? ` · ${t("state.offline").toLowerCase()}` : "");
+  if (!force && sig === lv.sig) { for (const r of rows) { const el = box.querySelector(`[data-lvline="${r.x.id}"]`); const h = text(r); if (el && el.innerHTML !== h) el.innerHTML = h; } return; }
+  lv.sig = sig;
+  const stale = rows.filter(({ x }) => x.state !== "offline" && !x.canLive).length;
+  box.innerHTML = `<div class="lvhead">${t("lv.head", { live: rows.filter((r) => r.k === "live").length, located: rows.filter((r) => r.k !== "none").length, total: rows.length })}</div>` +
+    (rows.map((r) => `<div class="lvrow ${r.k} ${lv.follow === r.x.id ? "sel" : ""}" data-lv="${r.x.id}" role="button" tabindex="0">
+      <span class="lvdot ${r.k}"></span>
+      <span class="nm"><b>${esc(lvName(r.x))}</b><small data-lvline="${r.x.id}">${text(r)}</small>${r.x.driverName || r.x.vehicle ? `<small class="muted">${esc([r.x.driverName ? r.x.name : "", r.x.vehicle].filter(Boolean).join(" · "))}</small>` : ""}</span>
+      ${lv.follow === r.x.id ? `<span class="pill info plain">${t("lv.follow")}</span>` : ""}
+      <button class="btn quiet sm icon" data-lvopen="${r.x.id}" title="${esc(t("lv.details"))}" aria-label="${esc(t("lv.details"))}">${ic("chevron")}</button></div>`).join("") || `<div class="pad muted">${t("lv.none")}</div>`) +
+    (stale && d.reportLocation ? `<p class="hint lvnote">${ic("info")} ${t("lv.oldapp", { n: stale })}</p>` : "");
+  $$("[data-lv]", box).forEach((r) => { const pick = () => liveSelect(+r.dataset.lv); r.onclick = pick; r.onkeydown = (e) => { if (e.key === "Enter") pick(); }; });
+  $$("[data-lvopen]", box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); openDevice(+b.dataset.lvopen); });
+}
+pages.live = {
+  title: "lv.title", sub: "lv.sub",
+  actions: () => `<span class="livechip" id="lvChip"><i></i><span id="lvChipT">${t("lv.connecting")}</span></span><button class="btn ghost" id="lvFit" title="${esc(t("lv.fit"))}">${ic("pin")}<span class="lbl">${t("lv.fit")}</span></button>`,
+  skeleton: () => skTable(3),
+  load: () => api("GET", "/api/live"),
+  render(d) {
+    const off = d.reportLocation ? "" : `<div class="banner warn" style="margin-bottom:14px">${ic("info")}<div class="t"><b>${t("lv.off.h")}</b><span>${t(canWrite() ? "lv.off.p" : "lv.off.viewer")}</span></div>${canWrite() ? `<button class="btn" id="lvOn">${t("lv.off.go")}</button>` : ""}</div>`;
+    return `${off}<div class="livewrap ${d.reportLocation ? "" : "withbanner"}"><div class="card livelist" id="lvList"></div><div class="card livemap"><div id="liveMap"></div></div></div>`;
+  },
+  bind(d) {
+    liveStart(d);
+    $("#lvFit")?.addEventListener("click", () => { const pts = (lv.data?.devices ?? []).map(lvPos).filter(Boolean); lv.follow = null; if (pts.length && lv.map) lv.map.flyToBounds(L.latLngBounds(pts).pad(0.25), { maxZoom: 15, duration: 0.6 }); liveList(true); });
+    $("#lvOn")?.addEventListener("click", async () => {
+      if (!(await ask({ title: t("lv.off.ask"), body: t("lv.off.ask.p"), ok: t("lv.off.go") }))) return;
+      try { await api("PUT", "/api/settings", { reportLocation: true }); toast(t("lv.on.done")); refresh(); } catch (e) { fail(e); }
+    });
   },
 };
 

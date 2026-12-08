@@ -250,15 +250,20 @@ object DeviceInfo {
 
     // ---------- location ----------
 
-    private fun hasLocationPermission(ctx: Context): Boolean =
+    fun hasLocationPermission(ctx: Context): Boolean =
         ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private fun toJson(l: Location): JSONObject = JSONObject()
+    fun toJson(l: Location): JSONObject = JSONObject()
         .put("lat", l.latitude)
         .put("lon", l.longitude)
         .put("accuracy", if (l.hasAccuracy()) l.accuracy.toInt() else -1)
         .put("at", l.time)
+        .apply {
+            // metres per second and degrees from north, when the phone is moving
+            if (l.hasSpeed()) put("speed", Math.round(l.speed * 10.0) / 10.0)
+            if (l.hasBearing() && l.hasSpeed() && l.speed > 1f) put("bearing", l.bearing.toInt())
+        }
 
     /** Best last-known fix (GPS first, then network), or null. */
     @SuppressLint("MissingPermission")
