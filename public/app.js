@@ -96,11 +96,22 @@ async function api(method, url, body, raw) {
     // The session token is always sent as a bearer header: it works through any proxy (Netlify, GitHub Pages) and
     // does not depend on the API's cookie reaching this origin. The cookie remains a fallback for same-origin setups.
     const tok = tokenStore.get();
-    const res = await fetch(api_(url), {
+    // On a slow or unstable connection a request must neither hang for ever nor fail at the first hiccup: reads give up
+    // after 30 s and are asked once more, changes after 60 s (never repeated: the first one may have arrived), and
+    // file uploads have no limit.
+    const ask = () => fetch(api_(url), {
       method, credentials: CROSS ? "omit" : "same-origin",
       headers: { "x-requested-with": "confiance-dashboard", "x-region": API_REGION, ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...(raw ? { "content-type": "application/octet-stream" } : body ? { "content-type": "application/json" } : {}) },
       body: raw ?? (body ? JSON.stringify(body) : undefined),
+      signal: raw ? undefined : AbortSignal.timeout(method === "GET" ? 30_000 : 60_000),
     });
+    let res;
+    try { res = await ask(); }
+    catch (e) {
+      if (method !== "GET") throw new Error(t("net.slow"));
+      await new Promise((r) => setTimeout(r, 1500));
+      try { res = await ask(); } catch { throw new Error(t("net.slow")); }
+    }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && url !== "/api/login") { tokenStore.set(""); showLogin(); throw new Error("Signed out"); }
     if (data.token && /^\/api\/(login|me\/password|me\/2fa\/enable)$/.test(url)) tokenStore.set(data.token, url === "/api/login" ? !!$("#remember")?.checked : undefined);
@@ -878,7 +889,7 @@ pages.provision = {
 const lv = { map: null, timer: null, feedTimer: null, marks: new Map(), rings: new Map(), trails: new Map(), follow: null, data: null, busy: false, feedBusy: false, lost: false, sig: "" };
 const LIVE_FRESH_S = 20, LIVE_EVERY_MS = 8000, LIVE_FEED_MS = 1000;
 const lvPos = (d) => (d.location && Number.isFinite(Number(d.location.lat)) && Number.isFinite(Number(d.location.lon)) ? [Number(d.location.lat), Number(d.location.lon)] : null);
-const lvAge = (d, now) => (d.location?.at ? Math.max(0, (now - d.location.at) / 1000) : Infinity);
+const lvAge = (d, now) => (d.location?.at ? Math.max(0, (now - Math.max(d.location.at, d.posSeen ?? 0)) / 1000) : Infinity);
 const lvKind = (d, now) => !lvPos(d) ? "none" : d.lostMode ? "lost" : lvAge(d, now) < LIVE_FRESH_S ? "live" : lvAge(d, now) < 900 ? "recent" : "old";
 const lvName = (d) => d.driverName || d.name;
 function liveStop() {
@@ -913,7 +924,9 @@ async function liveFeed() {
     const j = await r.json(); if (tab !== "live" || !lv.map || !lv.data) return;
     for (const p of j.positions ?? []) {
       const dev = lv.data.devices.find((x) => x.id === p.id);
-      if (dev && p.loc && (p.loc.at ?? 0) >= (dev.location?.at ?? 0)) dev.location = p.loc;
+      if (!dev || !p.loc) continue;
+      if ((p.loc.at ?? 0) >= (dev.location?.at ?? 0)) dev.location = p.loc;
+      dev.posSeen = Math.max(dev.posSeen ?? 0, p.seen ?? 0);
     }
     lv.data.now = j.now ?? Date.now(); lv.lost = false;
     liveDraw(lv.data);
@@ -928,7 +941,7 @@ async function liveTick() {
     const d = await api("GET", "/api/live"); lv.lost = false;
     if (tab !== "live" || !lv.map) return;
     // keep a position the one-second feed delivered after this answer was prepared
-    for (const dev of d.devices) { const cur = lv.data?.devices.find((x) => x.id === dev.id)?.location; if (cur && (cur.at ?? 0) > (dev.location?.at ?? 0)) dev.location = cur; }
+    for (const dev of d.devices) { const was = lv.data?.devices.find((x) => x.id === dev.id), cur = was?.location; if (cur && (cur.at ?? 0) > (dev.location?.at ?? 0)) dev.location = cur; if (was?.posSeen) dev.posSeen = was.posSeen; }
     liveDraw(d);
   }
   catch { lv.lost = true; liveChip(); }

@@ -57,9 +57,12 @@ class AgentService : Service() {
     // every check-in answer carries {sec, every}. Until [liveUntil] (elapsed-realtime ms) the phone checks in every
     // [liveEveryMs] with a fresh position; the server stops sending it when the map is closed, and the phone goes
     // back to its normal rhythm by itself.
+    private var failedTicks = 0
+    // A big app can take hours to arrive on a slow connection. It is fetched on its own thread, so that check-ins and
+    // commands (lock, ring, locate...) keep working meanwhile. What is shown on the app's tile while it downloads:
+    @Volatile private var installThread: Thread? = null
     @Volatile private var liveUntil = 0L
     @Volatile private var liveEveryMs = 1_000L
-    @Volatile private var fgsHasLocation = false
     @Volatile private var liveThread: Thread? = null
     private fun liveNow() = android.os.SystemClock.elapsedRealtime() < liveUntil
     private fun liveRunning() = liveThread?.isAlive == true
@@ -86,33 +89,48 @@ class AgentService : Service() {
             val gps = android.os.HandlerThread("kiosk-gps").apply { start() }
             val latest = java.util.concurrent.atomic.AtomicReference<android.location.Location?>(null)
             val listener = android.location.LocationListener { l ->
-                // Several sources answer: keep a fix unless it is clearly worse than a recent one.
+                // Several sources answer. Never go back in time; and a clearly worse fix (a Wi-Fi guess arriving
+                // between two satellite fixes) only replaces a better one once that one is a few seconds old.
                 val cur = latest.get()
-                val newer = cur == null || l.elapsedRealtimeNanos - cur.elapsedRealtimeNanos > 3_000_000_000L
-                if (newer || !l.hasAccuracy() || !cur!!.hasAccuracy() || l.accuracy <= cur.accuracy * 1.5f) latest.set(l)
+                val age = if (cur == null) Long.MAX_VALUE else l.elapsedRealtimeNanos - cur.elapsedRealtimeNanos
+                val worse = cur != null && l.hasAccuracy() && cur.hasAccuracy() && l.accuracy > cur.accuracy * 1.5f
+                if (age > 0 && (!worse || age > 4_000_000_000L)) latest.set(l)
             }
+            val precise = android.location.LocationListener { l -> listener.onLocationChanged(l) }
             try {
                 val providers = buildList {
                     if (android.os.Build.VERSION.SDK_INT >= 31) add(android.location.LocationManager.FUSED_PROVIDER)
                     add(android.location.LocationManager.GPS_PROVIDER); add(android.location.LocationManager.NETWORK_PROVIDER)
                 }.filter { runCatching { lm?.isProviderEnabled(it) == true }.getOrDefault(false) }
+                // Every source, once a second (indoors the combined source answers from Wi-Fi at that pace)...
                 @Suppress("MissingPermission")
                 for (p in providers) runCatching { lm?.requestLocationUpdates(p, 1000L, 0f, listener, gps.looper) }
-                var sentAt = 0L; var failures = 0; var quiet = 0
+                // ... and, beside it, the combined source asked explicitly for the satellites (its default is a cheaper
+                // mode). A second listener object, because one listener holds a single request per source.
+                if (android.os.Build.VERSION.SDK_INT >= 31 && android.location.LocationManager.FUSED_PROVIDER in providers) runCatching {
+                    val req = android.location.LocationRequest.Builder(1000L)
+                        .setQuality(android.location.LocationRequest.QUALITY_HIGH_ACCURACY).setMinUpdateIntervalMillis(500L).build()
+                    @Suppress("MissingPermission")
+                    lm?.requestLocationUpdates(android.location.LocationManager.FUSED_PROVIDER, req, java.util.concurrent.Executor { r -> android.os.Handler(gps.looper).post(r) }, precise)
+                }
+                var sentAt = 0L; var failures = 0; var quiet = 0; var postedAt = 0L; var lastBody: JSONObject? = null
                 while (running && liveNow() && failures < 20) {
                     val t0 = android.os.SystemClock.elapsedRealtime()
                     val fix = latest.get()
-                    var position: JSONObject? = if (fix != null && fix.time != sentAt) DeviceInfo.toJson(fix) else null
+                    var position: JSONObject? = if (fix != null && fix.time > sentAt) DeviceInfo.toJson(fix) else null
                     // Nothing new from the listeners for a few seconds (indoors, just started): ask the way Locate does.
                     if (position != null) quiet = 0
                     else if (++quiet >= 4) {
                         quiet = 0
-                        position = runCatching { DeviceInfo.freshLocation(this, 2_500) }.getOrNull()?.takeIf { it.optLong("at") != sentAt }
+                        position = runCatching { DeviceInfo.freshLocation(this, 2_500) }.getOrNull()?.takeIf { it.optLong("at") > sentAt }
                     }
+                    // A phone that is not moving gets no new fix: repeat the last one every 5 s, so that the map keeps
+                    // showing it as live and the phone keeps hearing whether somebody is still watching.
+                    if (position == null && lastBody != null && t0 - postedAt >= 5_000L) position = lastBody
                     if (position != null) {
                         try {
                             noteLive(Api.rpc(prefs.restUrl, "kiosk_position", JSONObject().put("token", prefs.deviceToken).put("location", position), prefs.restKey, 6_000))
-                            sentAt = position.optLong("at"); failures = 0
+                            sentAt = maxOf(sentAt, position.optLong("at")); failures = 0; postedAt = t0; lastBody = position
                         } catch (t: Throwable) {
                             failures++
                             if (t is Api.ApiException && (t.code == 401 || t.code == 404)) break // not known to the server (any more)
@@ -125,6 +143,7 @@ class AgentService : Service() {
                 Log.w(TAG, "live positions stopped: ${t.message}")
             } finally {
                 runCatching { lm?.removeUpdates(listener) }
+                runCatching { lm?.removeUpdates(precise) }
                 runCatching { gps.quitSafely() }
                 liveThread = null
             }
@@ -220,6 +239,7 @@ class AgentService : Service() {
     private fun loop() {
         // Re-apply the lockdown at every service start (boot, update, crash recovery).
         runCatching { Policy.apply(this) }
+        if (!fgsHasLocation) main.post { runCatching { startForegroundCompat() } }
         // A refused self-update is tried again from scratch after a restart: its old message would only mislead.
         Prefs(this).let { if (it.installError.startsWith("install $packageName")) it.installError = "" }
         while (running) {
@@ -228,15 +248,19 @@ class AgentService : Service() {
             tickError = ""
             runCatching { Policy.resumeStaleAppScan(this) }
             runCatching { tick() }
-                .onSuccess { prefs.lastError = tickError.ifEmpty { prefs.installError } }
+                .onSuccess { prefs.lastError = tickError.ifEmpty { prefs.installError }; failedTicks = 0 }
                 .onFailure {
                     Log.w(TAG, "tick failed: ${it.message}")
                     prefs.lastError = "${it.javaClass.simpleName}: ${it.message}".take(200)
+                    failedTicks++
                 }
             sendBroadcast(Intent(Policy.ACTION_STATE_CHANGED).setPackage(packageName))
             // Not enrolled yet: retry quickly. Enrolled: normal interval; with the live channel up it is only a safety net.
             val waitMs = when {
                 !prefs.enrolled -> RETRY_MS
+                // A check-in that did not get through (weak or slow network) is tried again after 15 s, 30 s, 1 min,
+                // 2 min, then every 5 min, instead of waiting for the next normal check-in up to half an hour later.
+                failedTicks > 0 -> minOf(RETRY_MS shl minOf(failedTicks - 1, 5), 5 * 60_000L)
                 liveNow() && !liveRunning() -> maxOf(liveEveryMs, 10_000L)
                 PushClient.connected -> maxOf(prefs.pushIntervalSec, prefs.intervalSec) * 1000L
                 else -> prefs.intervalSec * 1000L
@@ -469,7 +493,7 @@ class AgentService : Service() {
                 "relock" -> Policy.relock(this)
                 "unenroll" -> Policy.unenroll(this)
                 "update" -> selfUpdate(payload.getString("url"), payload.getString("sha256"))
-                "install" -> installApp(payload.str("pkg"), payload.str("url"), payload.str("sha256"))
+                "install" -> if (!installInBackground(payload.str("pkg"), payload.str("url"), payload.str("sha256"))) throw IllegalStateException("another app is being installed")
                 "lost" -> enterLostMode(payload.str("message"), payload.str("phone"))
                 "found" -> leaveLostMode()
                 "ring" -> ring(payload.optInt("seconds", 30))
@@ -499,8 +523,11 @@ class AgentService : Service() {
     }
 
     private fun selfUpdate(url: String, sha256: String) {
-        val file = File(cacheDir, "update.apk")
-        val actual = Api.download(url, file)
+        // Named after the content: a download that was cut continues, and a file left by an earlier version of the
+        // app is never continued by mistake.
+        val file = File(cacheDir, "update-" + sha256.take(24).replace(Regex("[^A-Za-z0-9]"), "") + ".apk")
+        cacheDir.listFiles { f -> (f.name == "update.apk" || f.name.startsWith("update-")) && f.name != file.name }?.forEach { it.delete() }
+        val actual = Api.download(url, file, resume = true)
         if (!actual.equals(sha256, ignoreCase = true)) {
             file.delete()
             throw IllegalStateException("checksum mismatch")
@@ -522,7 +549,12 @@ class AgentService : Service() {
         cacheDir.listFiles { f -> f.name.startsWith("install-") && f.name != file.name }?.forEach { it.delete() }
         var keep = false
         try {
-            val actual = try { Api.download(url, file, resume = true) } catch (e: java.io.IOException) { keep = true; throw e }
+            val actual = try {
+                Api.download(url, file, resume = true) { done, total ->
+                    installProgress = pkg to (if (total > 0) (done * 100 / total).toInt().coerceIn(0, 99) else -1)
+                    sendBroadcast(Intent(Policy.ACTION_STATE_CHANGED).setPackage(packageName))
+                }
+            } catch (e: java.io.IOException) { keep = true; throw e }
             if (!actual.equals(sha256, ignoreCase = true)) throw IllegalStateException("checksum mismatch")
             val info = packageManager.getPackageArchiveInfo(file.path, 0)
                 ?: throw IllegalStateException("invalid apk")
@@ -532,7 +564,28 @@ class AgentService : Service() {
         } finally {
             // The session holds its own copy once commit() returned; only an interrupted download is kept.
             if (!keep) runCatching { file.delete() }
+            installProgress = null
+            sendBroadcast(Intent(Policy.ACTION_STATE_CHANGED).setPackage(packageName))
         }
+    }
+
+    /** True when a download of this file was cut and can be continued. */
+    private fun partialInstall(sha256: String) =
+        File(cacheDir, "install-" + sha256.take(24).replace(Regex("[^A-Za-z0-9]"), "") + ".apk").length() > 0
+
+    /** Starts [installApp] beside the check-ins. False when another app is already being fetched. */
+    private fun installInBackground(pkg: String, url: String, sha256: String): Boolean {
+        if (installThread?.isAlive == true) return false
+        installThread = thread(name = "kiosk-install", isDaemon = true) {
+            try {
+                installApp(pkg, url, sha256)
+            } catch (t: Throwable) {
+                Log.w(TAG, "install $pkg failed: ${t.message}")
+                val msg = "install $pkg: ${t.message ?: t.javaClass.simpleName}".take(200)
+                Prefs(this).apply { installError = msg; lastError = msg }
+            }
+        }
+        return true
     }
 
     /**
@@ -562,17 +615,16 @@ class AgentService : Service() {
             val fails = prefs.installFails
             val f = fails.optJSONObject(pkg)
             val refused = if (f != null && f.optString("sha") == e.str("sha256")) f.optInt("n") else 0
-            val pause = minOf(INSTALL_RETRY_MS shl (2 * minOf(refused, 3)), 24 * 60 * 60_000L)
+            // A download that was cut (network lost, phone restarted) continues where it stopped, so it is taken up
+            // again after a few minutes rather than an hour.
+            val pause = if (refused == 0 && partialInstall(e.str("sha256"))) 3 * 60_000L
+                        else minOf(INSTALL_RETRY_MS shl (2 * minOf(refused, 3)), 24 * 60 * 60_000L)
             if (last in 1..now && now - last < pause) continue
+            if (installThread?.isAlive == true) return
             attempts.put(pkg, now)
             prefs.installAttempts = attempts
             prefs.installFails = fails.put(pkg, JSONObject().put("sha", e.str("sha256")).put("n", refused))
-            try {
-                installApp(pkg, e.str("url"), e.str("sha256"))
-            } catch (t: Throwable) {
-                Log.w(TAG, "install $pkg failed: ${t.message}")
-                tickError = "install $pkg: ${t.message ?: t.javaClass.simpleName}".take(200)
-            }
+            installInBackground(pkg, e.str("url"), e.str("sha256"))
             return
         }
     }
@@ -665,6 +717,10 @@ class AgentService : Service() {
         private const val TAG = "KioskAgent"
         private const val CHANNEL = "agent"
         private const val RETRY_MS = 15_000L
+        /** True once the service runs with the "location" type, which Android wants for positions with the screen off. */
+        @Volatile var fgsHasLocation = false
+        /** Package being downloaded and its progress in percent (-1 = size unknown), for the home screen. */
+        @Volatile var installProgress: Pair<String, Int>? = null
         private const val INSTALL_RETRY_MS = 60 * 60_000L
         private const val UPDATE_RETRY_MS = 10 * 60_000L
         @Volatile private var instance: AgentService? = null

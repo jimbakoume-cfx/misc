@@ -295,6 +295,24 @@ object Policy {
         } else runCatching { dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION) }
     }
 
+    /**
+     * For the dashboard: what the phone lets this app do with location, e.g.
+     * "fine=1 background=1 service=1 switch=1 providers=fused,gps,network battery-exempt=1 screen=off".
+     * "background" and "service" decide whether positions keep coming with the screen off.
+     */
+    fun locationStatus(ctx: Context): String {
+        fun has(p: String) = if (ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) 1 else 0
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val providers = listOf("fused", "gps", "network").filter { runCatching { lm?.isProviderEnabled(it) == true }.getOrDefault(false) }
+        return "fine=${has(Manifest.permission.ACCESS_FINE_LOCATION)} background=${has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)}" +
+            " service=${if (AgentService.fgsHasLocation) 1 else 0}" +
+            " switch=${if (android.os.Build.VERSION.SDK_INT >= 28 && lm?.isLocationEnabled == true) 1 else 0}" +
+            " providers=${providers.joinToString(",").ifEmpty { "none" }}" +
+            " battery-exempt=${if (pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true) 1 else 0}" +
+            " screen=${if (pm?.isInteractive == true) "on" else "off"}"
+    }
+
     // ---- the phone's scan of new apps (Google Play Protect) ----
     // An app Google has never seen is refused ("Install not allowed") when it is installed without anybody tapping
     // through the scan dialog, which a locked kiosk cannot show. The apps pushed from the dashboard are chosen by the
