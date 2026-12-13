@@ -89,6 +89,21 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus); out
   .side-foot { border: 0; padding: 0; display: flex; } .side-foot .row { padding: 0; gap: 0; } #nav { min-width: 0; } #main { margin-left: 0; } .page { padding: 20px 16px 56px; } .seg button { padding: 0 9px; }
 }
 
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin: -6px 0 22px; overflow-x: auto; scrollbar-width: none; }
+.tabs a { padding: 10px 14px; font-weight: 600; color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; border-radius: 8px 8px 0 0; }
+.tabs a:hover { color: var(--text); background: var(--surface-3); text-decoration: none; }
+.tabs a[aria-current="page"] { color: var(--brand); border-bottom-color: var(--brand); }
+
+.invite-row { grid-template-columns: minmax(0, 1fr) 180px; }
+@media (max-width: 600px) {
+  .tabs a { padding: 10px 10px; }
+  .invite-row { grid-template-columns: 1fr; }
+  /* team rows: the person, then their controls underneath, so nothing is pushed off the screen */
+  table.team td { display: block; padding: 12px 20px; } table.team td:first-child { border-bottom: 0; padding-bottom: 6px; }
+  table.team td.r { text-align: left; padding-top: 0; } table.team td.r:empty { padding: 0 0 6px; } table.team td.r > .row { justify-content: flex-start !important; padding-left: 46px; }
+  table.team td.r > .badge { margin-left: 46px; }
+}
+
 /* ---------- cards, KPIs ---------- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
 .card > header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 16px 20px 0; } .card > header h2 { font-size: 15px; font-weight: 600; }
