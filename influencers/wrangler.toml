@@ -1,0 +1,15 @@
+name = "confiance-influencers"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+[vars]
+TIMEZONE = "Africa/Douala"
+# The short address influencer links are shared under (a second Pages project, same code, same database).
+# Leave empty to use whichever address the dashboard is opened on.
+LINK_HOST = "confi-app.pages.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "confiance-influencers"
+database_id = "c48e0f32-2163-44cd-8861-5e1e96c0b4d2"
+migrations_dir = "migrations"
