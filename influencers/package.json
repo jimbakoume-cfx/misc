@@ -7,7 +7,7 @@
     "dev": "node build.mjs && wrangler pages dev dist --port 8788",
     "test": "node --test test/*.test.js",
     "migrate": "wrangler d1 migrations apply confiance-influencers --remote",
-    "deploy": "node build.mjs && wrangler pages deploy dist --project-name confiance-influencers --branch main --commit-dirty=true"
+    "deploy": "node build.mjs && wrangler pages deploy dist --project-name confiance-influencers --branch main --commit-dirty=true && wrangler pages deploy dist --project-name confi-app --branch main --commit-dirty=true"
   },
   "dependencies": {
     "uqr": "^0.1.2"

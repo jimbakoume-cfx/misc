@@ -1,9 +1,14 @@
 # Confiance influencer links
 
-One short link per influencer, at `https://confiance-influencers.pages.dev/<code>`. A follower who opens it on an
+One short link per influencer, at `https://confi-app.pages.dev/<code>`. A follower who opens it on an
 iPhone goes to the App Store, on an Android phone to Google Play; a computer gets a download page with both buttons
 and a QR code. Every real click is counted, and the dashboard at `/admin` shows clicks, unique visitors, devices,
 sources, countries and downloads per influencer.
+
+The same code and database are published at two addresses: `confi-app.pages.dev`, the short one that links, QR
+codes and previews use (`LINK_HOST` in `wrangler.toml`), and `confiance-influencers.pages.dev`, the original one,
+which keeps working. A link's code can be changed from the dashboard; the earlier code stays valid for the same
+influencer (`aliases` table).
 
 | Path | What |
 |---|---|
@@ -39,7 +44,8 @@ npx wrangler d1 migrations apply confiance-influencers --local   # once, for the
 npm run dev          # http://127.0.0.1:8788/admin
 npm run deploy       # needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 ```
-The Pages project is `confiance-influencers`, bound to the D1 database of the same name (`wrangler.toml`). New
+`npm run deploy` publishes to both Pages projects, `confiance-influencers` and `confi-app`, each bound to the D1
+database `confiance-influencers` (`wrangler.toml`). New
 migrations: `npm run migrate` (the token needs D1 edit rights). The first account is created at `/admin` and asks for
 the `SETUP_CODE` secret of the Pages project.
 

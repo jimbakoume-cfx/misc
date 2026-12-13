@@ -234,3 +234,52 @@ test("only admins manage the team", async () => {
   cookie = admin;
   assert.deepEqual((await call("/api/users")).data.users.map((u) => [u.name, u.role]), [["Admin", "admin"], ["Eve", "admin"]]);
 });
+
+test("links, QR codes and previews use the short address when there is one", async () => {
+  const { renderSVG } = await import("uqr");
+  const qrOf = (link) => renderSVG(link, { border: 2, ecc: "M", blackColor: "#081A51" });
+  const full = env;
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Zoé", slug: "zoe", network: "tiktok" } })).status, 201);
+  try {
+    env = { ...full, LINK_HOST: "short.test" };
+    assert.equal((await call("/api/session")).data.link_base, "https://short.test");
+    assert.equal((await call("/api/session", { auth: false })).data.link_base, "https://short.test");
+    assert.equal((await call("/qr/zoe.svg")).text, qrOf("https://short.test/zoe?s=qr"));
+    assert.match((await call("/zoe", { ua: WHATSAPP })).text, /property="og:url" content="https:\/\/short\.test\/zoe"/);
+    assert.equal(new URL((await call("/zoe", { ua: IPHONE })).headers.get("location")).searchParams.get("ct"), "zoe"); // the long address still works
+
+    env = { ...full, LINK_HOST: "" };
+    assert.equal((await call("/api/session")).data.link_base, HOST);
+    assert.equal((await call("/qr/zoe.svg")).text, qrOf(`${HOST}/zoe?s=qr`));
+  } finally {
+    env = full;
+  }
+});
+
+test("a link code can be shortened; the earlier link keeps working and counting", async () => {
+  const made = (await call("/api/influencers", { method: "POST", body: { name: "Coach Hamond Chic", slug: "coach-hamond-chic" } })).data;
+  const edit = (body) => call(`/api/influencers/${made.id}`, { method: "PATCH", body });
+  assert.equal((await edit({ slug: "admin" })).data.error, "bad_slug");
+  assert.equal((await edit({ slug: "zoe" })).data.error, "slug_taken");
+  assert.deepEqual((await edit({ slug: "Hamond" })).data, { ok: true, slug: "hamond" });
+  assert.equal((await edit({ name: "Coach Hamond" })).data.slug, "hamond"); // editing something else leaves the code alone
+
+  const ct = async (path) => new URL((await call(path, { ua: IPHONE, ip: "41.202.9.1" })).headers.get("location")).searchParams.get("ct");
+  assert.equal(await ct("/hamond"), "hamond");
+  assert.equal(await ct("/coach-hamond-chic"), "hamond"); // the link already shared: same influencer, new campaign code
+  const one = (await call(`/api/influencers/${made.id}?range=7`)).data;
+  assert.equal(one.totals.clicks, 2);
+  assert.deepEqual(one.influencer.old_slugs, ["coach-hamond-chic"]);
+
+  // An earlier code stays reserved for its influencer, and an install that names it is still credited.
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Other", slug: "coach-hamond-chic" } })).data.error, "slug_taken");
+  const key = (await call("/api/settings")).data.app_key;
+  const sent = await call("/api/v1/install", { method: "POST", auth: false, csrf: false, headers: { "x-app-key": key }, body: { platform: "android", device_id: "dev-old-code", referrer: "utm_source=influencer&utm_medium=link&utm_campaign=coach-hamond-chic" } });
+  assert.deepEqual(sent.data, { attributed: true, influencer: "hamond", method: "referrer" });
+
+  // Changing back swaps the two codes; deleting the influencer frees both.
+  assert.equal((await edit({ slug: "coach-hamond-chic" })).data.slug, "coach-hamond-chic");
+  assert.deepEqual((await call(`/api/influencers/${made.id}?range=7`)).data.influencer.old_slugs, ["hamond"]);
+  await call(`/api/influencers/${made.id}`, { method: "DELETE" });
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Other", slug: "hamond" } })).status, 201);
+});

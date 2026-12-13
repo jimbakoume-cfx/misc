@@ -19,7 +19,7 @@ const T = {
     inf_sub: "One link per influencer. Share the link; the dashboard does the counting.", new_inf: "New influencer", search: "Search by name, handle or link", export_csv: "Export CSV",
     empty_title: "No influencers yet", empty_text: "Create a link for your first influencer and share it with them.", no_match: "No influencer matches this search.",
     copy_link: "Copy link", copied: "Link copied", qr_code: "QR code", open: "Open", edit: "Edit", pause: "Pause", resume: "Resume", delete: "Delete", save: "Save", cancel: "Cancel", add: "Add", close: "Close",
-    name: "Name", name_ph: "e.g. Aminata Diallo", network: "Main network", handle: "Handle", handle_ph: "username, without @", code: "Link code", code_hint: "Letters, numbers and dashes. It cannot be changed later, because the link will already be shared.", notes: "Notes", notes_ph: "Campaign, agreement, dates…",
+    name: "Name", name_ph: "e.g. Aminata Diallo", network: "Main network", handle: "Handle", handle_ph: "username, without @", code: "Link code", code_hint: "Letters, numbers and dashes. The shorter the better.", code_hint_edit: "You can shorten the code. The link already shared keeps working and keeps counting for this influencer.", old_links: "Earlier links, still working:", notes: "Notes", notes_ph: "Campaign, agreement, dates…",
     net_instagram: "Instagram", net_tiktok: "TikTok", net_facebook: "Facebook", net_youtube: "YouTube", net_snapchat: "Snapchat", net_x: "X (Twitter)", net_whatsapp: "WhatsApp", net_other: "Other",
     create: "Create link", created: "Influencer created", saved: "Saved", deleted: "Deleted", edit_inf: "Edit influencer",
     delete_title: "Delete {name}?", delete_text: "The link stops being counted and all its clicks and downloads are erased. This cannot be undone.",
@@ -31,10 +31,13 @@ const T = {
     recent: "Latest clicks", when: "When", device: "Device", source: "From", place: "Place", to_store: "sent to store", to_page: "download page",
     set_sub: "Store links, download counting and who can sign in.", stores: "Store links", ios_url: "App Store link", android_url: "Google Play link",
     apple_pt: "Apple provider ID (optional)", apple_pt_hint: "A number from App Store Connect (campaign link generator, “pt” value). With it, App Analytics in App Store Connect lists each influencer as a campaign, with its downloads.",
-    counting: "Counting downloads", counting_1: "Clicks are counted by this dashboard. Downloads happen inside the stores, so they are counted in one of three ways:",
-    counting_a: "Google Play Console: every Android link carries the influencer's code as its campaign (utm_campaign), which Play Console's acquisition reports can break installs down by. Nothing to set up.",
-    counting_b: "App Store Connect: every iPhone link carries the influencer's code as campaign. Needs the Apple provider ID above.",
-    counting_c: "Automatically, in this dashboard: the app tells the dashboard on first launch. This needs a small change in the app, using the key below.",
+    counting: "Counting downloads", counting_1: "A click happens on our link, so this dashboard always counts it. A download happens inside the App Store or Google Play, where the dashboard cannot see. There are two ways to get the number.",
+    counting_none: "So far the app has not reported any download: the Downloads column only shows the figures you enter by hand.", counting_some: "The app has reported {n} downloads so far.",
+    m1_title: "1. By hand, from the stores", m1_tag: "Works today", m1_text: "Every link we send to a store carries the influencer's code as its “campaign”. The stores then show installs per campaign. Read the figure there and enter it on the influencer's page, under “Add downloads by hand”.",
+    m1_a: "Android: Google Play Console, acquisition reports, by campaign (UTM). Nothing to set up.", m1_b: "iPhone: App Store Connect, App Analytics, Campaigns. Needs the Apple provider ID in the Store links tab, and Apple only lists a campaign once it has a few downloads.",
+    m2_title: "2. Automatically, by the app", m2_tag: "Needs an app update", m2_text: "The first time it is opened, the app sends this dashboard a short message: “I have just been installed”. The dashboard works out which influencer's link it came from and adds 1 to their downloads. Nobody enters anything.",
+    m2_a: "Android: exact. Google Play hands the app the influencer's code.", m2_b: "iPhone: an estimate. Apple hands over nothing, so the install goes to the last iPhone click from the same internet connection in the previous 48 hours.",
+    key_what: "The app key is the password the app attaches to that message, so nobody else can send fake downloads. Give it, with the note below, to your app developer. Regenerate it only if it leaks.",
     app_key: "App key", regenerate: "Regenerate", regen_confirm: "Regenerate the key? The app must be updated with the new key before it can report downloads again.", copy: "Copy", key_copied: "Copied",
     dev_note: "For the app developer",
     team: "Team", remove: "Remove", you: "you", user_removed: "Teammate removed", remove_user: "Remove {name}?", remove_user_text: "They will no longer be able to sign in.",
@@ -44,7 +47,7 @@ const T = {
     err_email_taken: "This email already has an account.", err_bad_current: "The current password is not right.", err_already_set_up: "An account already exists. Sign in instead.", err_generic: "Something went wrong. Try again.",
   },
   fr: {
-    app: "Influenceurs", nav_overview: "Vue d'ensemble", nav_influencers: "Influenceurs", nav_settings: "Réglages", sign_out: "Se déconnecter", loading: "Chargement…",
+    app: "Influenceurs", nav_overview: "Vue d'ensemble", nav_influencers: "Influenceurs", nav_settings: "Réglages", sign_out: "Déconnexion", loading: "Chargement…",
     login_title: "Connexion", login_sub: "Gérez les liens des influenceurs et suivez leurs résultats.", email: "E-mail", password: "Mot de passe", sign_in: "Se connecter",
     setup_title: "Créer le premier compte", setup_sub: "Ce compte gère le tableau de bord. Vous pourrez ajouter des collègues ensuite.", your_name: "Votre nom", setup_code: "Code d'installation", setup_code_hint: "Le code à usage unique reçu à l'installation du tableau de bord.", create_account: "Créer le compte", password_hint: "Au moins 8 caractères.",
     art_title: "Chaque influenceur, chaque clic, au même endroit.", art_sub: "Créez un lien par influenceur. Il envoie les iPhone vers l'App Store et les Android vers Google Play, et compte tout au passage.",
@@ -60,7 +63,7 @@ const T = {
     inf_sub: "Un lien par influenceur. Partagez le lien ; le tableau de bord compte.", new_inf: "Nouvel influenceur", search: "Rechercher par nom, pseudo ou lien", export_csv: "Exporter en CSV",
     empty_title: "Aucun influenceur pour l'instant", empty_text: "Créez un lien pour votre premier influenceur et partagez-le avec lui.", no_match: "Aucun influenceur ne correspond à cette recherche.",
     copy_link: "Copier le lien", copied: "Lien copié", qr_code: "QR code", open: "Ouvrir", edit: "Modifier", pause: "Mettre en pause", resume: "Réactiver", delete: "Supprimer", save: "Enregistrer", cancel: "Annuler", add: "Ajouter", close: "Fermer",
-    name: "Nom", name_ph: "ex. Aminata Diallo", network: "Réseau principal", handle: "Pseudo", handle_ph: "nom d'utilisateur, sans @", code: "Code du lien", code_hint: "Lettres, chiffres et tirets. Il ne pourra plus être modifié, car le lien sera déjà partagé.", notes: "Notes", notes_ph: "Campagne, accord, dates…",
+    name: "Nom", name_ph: "ex. Aminata Diallo", network: "Réseau principal", handle: "Pseudo", handle_ph: "nom d'utilisateur, sans @", code: "Code du lien", code_hint: "Lettres, chiffres et tirets. Plus c'est court, mieux c'est.", code_hint_edit: "Vous pouvez raccourcir le code. Le lien déjà partagé continue de fonctionner et de compter pour cet influenceur.", old_links: "Anciens liens, toujours valables :", notes: "Notes", notes_ph: "Campagne, accord, dates…",
     net_instagram: "Instagram", net_tiktok: "TikTok", net_facebook: "Facebook", net_youtube: "YouTube", net_snapchat: "Snapchat", net_x: "X (Twitter)", net_whatsapp: "WhatsApp", net_other: "Autre",
     create: "Créer le lien", created: "Influenceur créé", saved: "Enregistré", deleted: "Supprimé", edit_inf: "Modifier l'influenceur",
     delete_title: "Supprimer {name} ?", delete_text: "Le lien ne sera plus compté et tous ses clics et téléchargements seront effacés. Cette action est définitive.",
@@ -72,10 +75,13 @@ const T = {
     recent: "Derniers clics", when: "Quand", device: "Appareil", source: "Depuis", place: "Lieu", to_store: "envoyé vers le store", to_page: "page de téléchargement",
     set_sub: "Liens des stores, comptage des téléchargements et accès.", stores: "Liens des stores", ios_url: "Lien App Store", android_url: "Lien Google Play",
     apple_pt: "Identifiant fournisseur Apple (facultatif)", apple_pt_hint: "Un nombre fourni par App Store Connect (générateur de liens de campagne, valeur « pt »). Avec lui, App Analytics dans App Store Connect présente chaque influenceur comme une campagne, avec ses téléchargements.",
-    counting: "Comptage des téléchargements", counting_1: "Les clics sont comptés par ce tableau de bord. Les téléchargements ont lieu dans les stores ; ils sont donc comptés de l'une de ces trois façons :",
-    counting_a: "Google Play Console : chaque lien Android porte le code de l'influenceur comme campagne (utm_campaign) ; les rapports d'acquisition de Play Console peuvent répartir les installations par campagne. Rien à configurer.",
-    counting_b: "App Store Connect : chaque lien iPhone porte le code de l'influenceur comme campagne. Nécessite l'identifiant fournisseur Apple ci-dessus.",
-    counting_c: "Automatiquement, dans ce tableau de bord : l'application prévient le tableau de bord au premier lancement. Cela demande une petite modification de l'application, avec la clé ci-dessous.",
+    counting: "Comptage des téléchargements", counting_1: "Un clic se passe sur notre lien : ce tableau de bord le compte toujours. Un téléchargement se passe dans l'App Store ou Google Play, là où le tableau de bord ne voit rien. Il y a deux façons d'obtenir le chiffre.",
+    counting_none: "Pour l'instant, l'application n'a signalé aucun téléchargement : la colonne Téléchargements n'affiche que les chiffres saisis à la main.", counting_some: "L'application a signalé {n} téléchargements jusqu'ici.",
+    m1_title: "1. À la main, depuis les stores", m1_tag: "Disponible aujourd'hui", m1_text: "Chaque lien envoyé vers un store porte le code de l'influenceur comme « campagne ». Les stores affichent ensuite les installations par campagne. Relevez le chiffre là-bas et saisissez-le sur la fiche de l'influenceur, dans « Ajouter des téléchargements à la main ».",
+    m1_a: "Android : Google Play Console, rapports d'acquisition, par campagne (UTM). Rien à configurer.", m1_b: "iPhone : App Store Connect, App Analytics, Campagnes. Il faut l'identifiant fournisseur Apple dans l'onglet Stores, et Apple n'affiche une campagne qu'à partir de quelques téléchargements.",
+    m2_title: "2. Automatiquement, par l'application", m2_tag: "Demande une mise à jour de l'application", m2_text: "À sa première ouverture, l'application envoie à ce tableau de bord un court message : « je viens d'être installée ». Le tableau de bord retrouve le lien d'influenceur d'où elle vient et ajoute 1 à ses téléchargements. Personne ne saisit rien.",
+    m2_a: "Android : exact. Google Play remet à l'application le code de l'influenceur.", m2_b: "iPhone : une estimation. Apple ne transmet rien ; l'installation est donc attribuée au dernier clic iPhone venu de la même connexion internet dans les 48 heures précédentes.",
+    key_what: "La clé de l'application est le mot de passe que l'application joint à ce message, pour que personne d'autre ne puisse envoyer de faux téléchargements. Donnez-la, avec la note ci-dessous, au développeur de l'application. Ne la régénérez que si elle a fuité.",
     app_key: "Clé de l'application", regenerate: "Régénérer", regen_confirm: "Régénérer la clé ? L'application devra être mise à jour avec la nouvelle clé pour signaler à nouveau les téléchargements.", copy: "Copier", key_copied: "Copié",
     dev_note: "Pour le développeur de l'application",
     team: "Équipe", remove: "Retirer", you: "vous", user_removed: "Collègue retiré", remove_user: "Retirer {name} ?", remove_user_text: "Cette personne ne pourra plus se connecter.",
@@ -91,7 +97,7 @@ const NETWORKS = ["instagram", "tiktok", "facebook", "youtube", "snapchat", "x",
 const SERIES = [{ key: "ios", label: "iphone", color: "var(--s-ios)" }, { key: "android", label: "android", color: "var(--s-android)" }, { key: "other", label: "other_device", color: "var(--s-other)" }];
 
 // ---------- small tools ----------
-const state = { user: null, range: localStorage.getItem("cfi-range") || "30" };
+const state = { user: null, linkBase: location.origin, range: localStorage.getItem("cfi-range") || "30" };
 const root = document.getElementById("root");
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -129,8 +135,10 @@ const pct = (a, b) => (b > 0 ? new Intl.NumberFormat(loc(), { style: "percent", 
 const dateOf = (key) => new Date(`${key}${key.length === 7 ? "-01" : ""}T00:00:00Z`);
 const fmtDay = (key, opts) => new Intl.DateTimeFormat(loc(), { timeZone: "UTC", ...opts }).format(dateOf(key));
 const fmtTime = (ts) => new Intl.DateTimeFormat(loc(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ts * 1000));
-const linkOf = (slug) => `${location.origin}/${slug}`;
-const shortLink = (slug) => `${location.host}/${slug}`;
+// Links are shown and copied with the short address the server names, whichever address the dashboard is open on.
+const linkHost = () => state.linkBase.replace(/^https?:\/\//, "");
+const linkOf = (slug) => `${state.linkBase}/${slug}`;
+const shortLink = (slug) => `${linkHost()}/${slug}`;
 const sourceName = (k) => T[lang][`src_${k}`] || k;
 function countryName(code) {
   if (!code) return t("unknown");
@@ -317,24 +325,26 @@ const who = (i) => h("div", { class: "row" }, h("div", { class: "avatar" }, (i.n
 const statusBadge = (i) => h("span", { class: `badge ${i.active ? "ok" : "paused"}` }, t(i.active ? "active" : "paused"));
 
 // ---------- influencer dialogs ----------
+// The code suggested for a new link: the first name, plus the next word while that is under 4 letters ("dj-arafat").
+const shortCode = (text) => { const w = slugify(text).split("-").filter(Boolean); let c = w.shift() || ""; while (c.length < 4 && w.length) c += `-${w.shift()}`; return c; };
 const slugify = (text) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
 function influencerDialog(existing) {
   const e = existing || {};
   const name = h("input", { required: true, maxlength: 80, placeholder: t("name_ph"), value: e.name || "", autocomplete: "off" });
   const network = h("select", { value: e.network || "instagram" }, NETWORKS.map((k) => h("option", { value: k }, t(`net_${k}`))));
   const handle = h("input", { maxlength: 80, placeholder: t("handle_ph"), value: e.handle || "", autocomplete: "off" });
-  const slug = h("input", { required: true, maxlength: 40, pattern: "[a-zA-Z0-9][a-zA-Z0-9\\-]{0,38}[a-zA-Z0-9]", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
+  const slug = h("input", { required: true, maxlength: 40, value: e.slug || "", pattern: "[a-zA-Z0-9][a-zA-Z0-9\\-]{0,38}[a-zA-Z0-9]", autocomplete: "off", autocapitalize: "none", spellcheck: "false" });
   const notes = h("textarea", { maxlength: 500, placeholder: t("notes_ph"), value: e.notes || "" });
   let touched = false;
   slug.addEventListener("input", () => { touched = true; });
-  name.addEventListener("input", () => { if (!touched) slug.value = slugify(name.value); });
+  name.addEventListener("input", () => { if (!existing && !touched) slug.value = shortCode(name.value); });
   formDialog(existing ? t("edit_inf") : t("new_inf"), [
     field(t("name"), name), h("div", { class: "two" }, field(t("network"), network), field(t("handle"), handle)),
-    !existing && field(t("code"), h("div", { class: "inputgroup" }, h("span", {}, `${location.host}/`), slug), t("code_hint")), field(t("notes"), notes),
+    field(t("code"), h("div", { class: "inputgroup" }, h("span", {}, `${linkHost()}/`), slug), t(existing ? "code_hint_edit" : "code_hint")), field(t("notes"), notes),
   ], t(existing ? "save" : "create"), async () => {
-    const body = { name: name.value, network: network.value, handle: handle.value, notes: notes.value };
+    const body = { name: name.value, network: network.value, handle: handle.value, notes: notes.value, slug: slug.value.toLowerCase() };
     if (existing) { await api(`/influencers/${e.id}`, "PATCH", body); toast(t("saved")); render(); return; }
-    const made = await api("/influencers", "POST", { ...body, slug: slug.value.toLowerCase() });
+    const made = await api("/influencers", "POST", body);
     toast(t("created"));
     location.hash = `#/influencers/${made.id}`;
   });
@@ -419,6 +429,7 @@ async function viewInfluencer(id) {
     h("div", { class: "body row wrap", style: "padding-top:0" },
       h("div", { class: "linkbox grow" }, h("span", {}, shortLink(i.slug)), h("span", { class: "right row", style: "gap:0" }, linkActions(i), h("a", { class: "btn ghost icon", href: linkOf(i.slug), target: "_blank", rel: "noopener", title: t("open"), "aria-label": t("open") }, icon("external")))),
       rangePicker()),
+    i.old_slugs?.length > 0 && h("div", { class: "body muted sm", style: "padding-top:0" }, `${t("old_links")} ${i.old_slugs.map(shortLink).join(", ")}`),
     !i.active && h("div", { class: "body", style: "padding-top:0" }, h("div", { class: "note" }, t("paused_note"))));
 
   const day = h("input", { type: "date", value: d.range.today, max: d.range.today, required: true });
@@ -498,14 +509,18 @@ async function viewSettings(which) {
     async downloads() {
       const st = await api("/settings");
     const key = h("span", { class: "mono" }, st.app_key);
+    const list = (...keys) => h("ul", { class: "sm" }, keys.map((k) => h("li", {}, t(k))));
+    const method = (n, ...kids) => h("div", { class: "method" }, h("div", { class: "row wrap" }, h("b", {}, t(`m${n}_title`)), h("span", { class: `badge plain${n === 1 ? " ok" : ""}` }, t(`m${n}_tag`))), h("p", {}, t(`m${n}_text`)), list(`m${n}_a`, `m${n}_b`), kids);
     const counting = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("counting"))), h("div", { class: "body stack" },
-      h("p", { style: "margin:0" }, t("counting_1")), h("ol", { style: "margin:0;padding-left:20px;display:grid;gap:6px" }, ["counting_a", "counting_b", "counting_c"].map((k) => h("li", {}, t(k)))),
-      h("div", {}, h("div", { class: "sm muted", style: "margin-bottom:6px;font-weight:500" }, t("app_key")), h("div", { class: "row wrap" }, h("div", { class: "linkbox grow", style: "padding:8px 12px" }, key),
-        h("button", { class: "btn", type: "button", onclick: () => copy(key.textContent, t("key_copied")) }, icon("copy"), t("copy")),
-        h("button", { class: "btn", type: "button", onclick: () => confirmDialog(t("regenerate"), t("regen_confirm"), t("regenerate"), async () => { key.textContent = (await api("/settings/app-key", "POST", {})).app_key; toast(t("saved")); }) }, t("regenerate")))),
-      h("details", {}, h("summary", { style: "cursor:pointer;font-weight:600" }, t("dev_note")), h("div", { class: "stack", style: "margin-top:12px" },
-        h("pre", {}, `POST ${location.origin}/api/v1/install\nX-App-Key: <${t("app_key")}>\nContent-Type: application/json\n\n// Android\n{ "platform": "android", "device_id": "<install id>", "referrer": "<Play Install Referrer>" }\n\n// iPhone\n{ "platform": "ios", "device_id": "<install id>" }\n\n→ { "attributed": true, "influencer": "<code>", "method": "referrer" | "match" }`),
-        h("ul", { class: "muted sm", style: "margin:0;padding-left:18px;display:grid;gap:4px" }, ["dev_1", "dev_2", "dev_3"].map((k) => h("li", {}, t(k))))))));
+      h("p", { style: "margin:0" }, t("counting_1")), h("div", { class: "note" }, st.app_installs ? t("counting_some", { n: nf(st.app_installs) }) : t("counting_none")),
+      method(1),
+      method(2, h("p", { class: "muted sm" }, t("key_what")),
+        h("div", {}, h("div", { class: "sm muted", style: "margin-bottom:6px;font-weight:500" }, t("app_key")), h("div", { class: "row wrap" }, h("div", { class: "linkbox grow", style: "padding:8px 12px" }, key),
+          h("button", { class: "btn", type: "button", onclick: () => copy(key.textContent, t("key_copied")) }, icon("copy"), t("copy")),
+          h("button", { class: "btn", type: "button", onclick: () => confirmDialog(t("regenerate"), t("regen_confirm"), t("regenerate"), async () => { key.textContent = (await api("/settings/app-key", "POST", {})).app_key; toast(t("saved")); }) }, t("regenerate")))),
+        h("details", {}, h("summary", { style: "cursor:pointer;font-weight:600" }, t("dev_note")), h("div", { class: "stack", style: "margin-top:12px" },
+          h("pre", {}, `POST ${location.origin}/api/v1/install\nX-App-Key: <${t("app_key")}>\nContent-Type: application/json\n\n// Android\n{ "platform": "android", "device_id": "<install id>", "referrer": "<Play Install Referrer>" }\n\n// iPhone\n{ "platform": "ios", "device_id": "<install id>" }\n\n→ { "attributed": true, "influencer": "<code>", "method": "referrer" | "match" }`),
+          h("ul", { class: "muted sm", style: "margin:0;padding-left:18px;display:grid;gap:4px" }, ["dev_1", "dev_2", "dev_3"].map((k) => h("li", {}, t(k)))))))));
       return counting;
     },
     async team() {
@@ -587,12 +602,12 @@ function authScreen(title, sub, content) {
     h("div", { class: "login-panel" }, h("div", { class: "login-card" }, h("img", { class: "mobile-logo", src: "/assets/logo-notag.svg", alt: "Confiance" }), h("h1", {}, title), h("p", { class: "sub" }, sub), content,
       h("div", { style: "margin-top:20px" }, h("button", { class: "btn ghost small", type: "button", onclick: () => setLang(lang === "fr" ? "en" : "fr") }, icon("globe"), lang === "fr" ? "English" : "Français"))))));
 }
-// A form on a sign-in screen: runs the action, which returns the signed-in user.
+// A form on a sign-in screen: runs the action (which signs in), then opens the dashboard.
 function authForm(fields, label, action) {
   const error = h("div", { class: "error", role: "alert" }), submit = h("button", { class: "btn primary", type: "submit", style: "height:42px" }, label);
   return h("form", { class: "formgrid", onsubmit: async (e) => {
     e.preventDefault(); submit.disabled = true; error.textContent = "";
-    try { state.user = (await action()).user; render(); } catch (x) { error.textContent = errText(x); submit.disabled = false; }
+    try { await action(); await boot(); } catch (x) { error.textContent = errText(x); submit.disabled = false; }
   } }, fields, error, submit);
 }
 function viewAuth(info) {
@@ -622,6 +637,7 @@ async function boot() {
   if (inviteToken()) return viewInvite(inviteToken());
   try {
     const info = await api("/session");
+    if (info.link_base) state.linkBase = info.link_base;
     if (info.user) { state.user = info.user; render(); } else viewAuth(info);
   } catch (e) {
     root.replaceChildren(h("div", { class: "page" }, h("div", { class: "card empty" }, h("p", {}, t("err_generic")))));

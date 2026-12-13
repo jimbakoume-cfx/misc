@@ -9,7 +9,7 @@ const TEXT = {
 export function landingPage({ lang, origin, slug, name, stores }) {
   const t = TEXT[lang] || TEXT.fr;
   const here = `${origin}/${slug}`;
-  const qr = slug ? `${origin}/qr/${slug}.svg` : "";
+  const qr = slug ? `/qr/${slug}.svg` : "";
   return `<!doctype html>
 <html lang="${lang}">
 <head>

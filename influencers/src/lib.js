@@ -6,6 +6,9 @@ export const DEFAULTS = {
   apple_pt: "",
 };
 
+// An influencer by link code: the current code, or an earlier one that was changed since.
+export const BY_CODE = "slug = ?1 OR id = (SELECT influencer_id FROM aliases WHERE slug = ?1)";
+
 // First path segments that are never a link code.
 export const RESERVED = new Set(["admin", "api", "assets", "qr", "app", "go", "login", "setup", "static", "cdn-cgi", "index", "download", "favicon.ico", "robots.txt"]);
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
@@ -30,7 +33,7 @@ const HOSTS = [
   [/(^|\.)(linkedin\.com|lnkd\.in)$/, "linkedin"], [/(^|\.)google\.[a-z.]+$/, "google"],
 ];
 // Where the click came from: the app whose built-in browser opened the link, else the referring site.
-export function sourceOf(ua, referer, selfHost, hint) {
+export function sourceOf(ua, referer, selfHosts, hint) {
   if (hint === "qr") return "qr";
   if (/instagram/i.test(ua)) return "instagram";
   if (/tiktok|musical_ly|bytedance/i.test(ua)) return "tiktok";
@@ -40,7 +43,7 @@ export function sourceOf(ua, referer, selfHost, hint) {
   if (/linkedinapp/i.test(ua)) return "linkedin";
   let host = "";
   try { host = new URL(referer).hostname.toLowerCase(); } catch { /* no referrer */ }
-  if (!host || host === selfHost) return "direct";
+  if (!host || selfHosts.includes(host)) return "direct";
   for (const [re, name] of HOSTS) if (re.test(host)) return name;
   return host.replace(/^www\./, "").slice(0, 60);
 }
@@ -102,6 +105,8 @@ export async function ensureSecret(env, key) {
   return (await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first()).value;
 }
 
+// The address influencer links are shared under: the short one (LINK_HOST) when there is one, else the address the request came to.
+export const linkBase = (env, url) => (env.LINK_HOST ? `https://${env.LINK_HOST}` : url.origin);
 export const clientIp = (request) => request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "";
 export const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
 export const fail = (status, error, extra = {}) => json({ error, ...extra }, status);

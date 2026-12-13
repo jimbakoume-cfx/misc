@@ -1,5 +1,5 @@
 // The dashboard API (cookie session) and the one endpoint the mobile app calls to report an install.
-import { DEFAULTS, NETWORKS, RESERVED, SLUG_RE, checkPassword, clientIp, dayOf, ensureSecret, fail, hashPassword, json, randomHex, safeEqual, settingsFrom, sha, tzOf } from "./lib.js";
+import { BY_CODE, DEFAULTS, NETWORKS, RESERVED, SLUG_RE, checkPassword, clientIp, dayOf, ensureSecret, fail, hashPassword, json, linkBase, randomHex, safeEqual, settingsFrom, sha, tzOf } from "./lib.js";
 
 const COOKIE = "cfi_session";
 const SESSION_DAYS = 30;
@@ -18,9 +18,9 @@ export async function api(request, env, url, path) {
 
   if (path === "/api/session" && m === "GET") {
     const user = await currentUser(request, env);
-    if (user) return json({ user });
+    if (user) return json({ user, link_base: linkBase(env, url) });
     const n = await db.prepare("SELECT COUNT(*) n FROM users").first();
-    return json({ user: null, setup: n.n === 0, needs_code: !!env.SETUP_CODE });
+    return json({ user: null, setup: n.n === 0, needs_code: !!env.SETUP_CODE, link_base: linkBase(env, url) });
   }
   if (path === "/api/setup" && m === "POST") {
     const n = await db.prepare("SELECT COUNT(*) n FROM users").first();
@@ -75,7 +75,7 @@ export async function api(request, env, url, path) {
     const name = str(body.name, 80);
     if (!name) return fail(400, "name_required");
     if (!SLUG_RE.test(slug) || RESERVED.has(slug)) return fail(400, "bad_slug");
-    if (await db.prepare("SELECT 1 FROM influencers WHERE slug = ?").bind(slug).first()) return fail(409, "slug_taken");
+    if (await db.prepare(`SELECT 1 FROM influencers WHERE ${BY_CODE}`).bind(slug).first()) return fail(409, "slug_taken");
     const r = await db.prepare("INSERT INTO influencers (slug, name, network, handle, notes, created_at) VALUES (?,?,?,?,?,?)")
       .bind(slug, name, NETWORKS.includes(body.network) ? body.network : "other", str(body.handle, 80).replace(/^@+/, ""), str(body.notes, 500), now()).run();
     return json({ id: r.meta.last_row_id, slug }, 201);
@@ -102,18 +102,28 @@ export async function api(request, env, url, path) {
         db.prepare("SELECT ts, os, dest, source, country, city FROM clicks WHERE influencer_id = ? ORDER BY ts DESC, id DESC LIMIT 10").bind(id),
         db.prepare("SELECT id, day, platform, count, note FROM installs WHERE influencer_id = ? AND method = 'manual' ORDER BY day DESC, id DESC LIMIT 100").bind(id),
       ]);
-      return json({ influencer: inf, ...data, recent: recent.results, manual: manual.results });
+      const old = await db.prepare("SELECT slug FROM aliases WHERE influencer_id = ? ORDER BY created_at DESC").bind(id).all();
+      return json({ influencer: { ...inf, old_slugs: old.results.map((a) => a.slug) }, ...data, recent: recent.results, manual: manual.results });
     }
     if (m === "PATCH") {
       const name = body.name === undefined ? inf.name : str(body.name, 80);
       if (!name) return fail(400, "name_required");
-      await db.prepare("UPDATE influencers SET name = ?, network = ?, handle = ?, notes = ?, active = ? WHERE id = ?")
-        .bind(name, NETWORKS.includes(body.network) ? body.network : inf.network, body.handle === undefined ? inf.handle : str(body.handle, 80).replace(/^@+/, ""),
-          body.notes === undefined ? inf.notes : str(body.notes, 500), body.active === undefined ? inf.active : body.active ? 1 : 0, id).run();
-      return json({ ok: true });
+      // A new link code: the one already shared stays valid as an earlier code of the same influencer.
+      const slug = body.slug === undefined ? inf.slug : str(body.slug, 40).toLowerCase();
+      const recode = [];
+      if (slug !== inf.slug) {
+        if (!SLUG_RE.test(slug) || RESERVED.has(slug)) return fail(400, "bad_slug");
+        const owner = await db.prepare(`SELECT id FROM influencers WHERE ${BY_CODE}`).bind(slug).first();
+        if (owner && owner.id !== id) return fail(409, "slug_taken");
+        recode.push(db.prepare("DELETE FROM aliases WHERE slug = ?").bind(slug), db.prepare("INSERT OR REPLACE INTO aliases (slug, influencer_id, created_at) VALUES (?,?,?)").bind(inf.slug, id, now()));
+      }
+      await db.batch([...recode, db.prepare("UPDATE influencers SET slug = ?, name = ?, network = ?, handle = ?, notes = ?, active = ? WHERE id = ?")
+        .bind(slug, name, NETWORKS.includes(body.network) ? body.network : inf.network, body.handle === undefined ? inf.handle : str(body.handle, 80).replace(/^@+/, ""),
+          body.notes === undefined ? inf.notes : str(body.notes, 500), body.active === undefined ? inf.active : body.active ? 1 : 0, id)]);
+      return json({ ok: true, slug });
     }
     if (m === "DELETE") {
-      await db.batch([db.prepare("DELETE FROM clicks WHERE influencer_id = ?").bind(id), db.prepare("DELETE FROM installs WHERE influencer_id = ?").bind(id), db.prepare("DELETE FROM influencers WHERE id = ?").bind(id)]);
+      await db.batch([db.prepare("DELETE FROM clicks WHERE influencer_id = ?").bind(id), db.prepare("DELETE FROM installs WHERE influencer_id = ?").bind(id), db.prepare("DELETE FROM aliases WHERE influencer_id = ?").bind(id), db.prepare("DELETE FROM influencers WHERE id = ?").bind(id)]);
       return json({ ok: true });
     }
   }
@@ -230,7 +240,8 @@ async function startSession(env, userId) {
 
 async function settingsView(env) {
   const s = settingsFrom((await env.DB.prepare("SELECT key, value FROM settings").all()).results);
-  return { ios_url: s.ios_url, android_url: s.android_url, apple_pt: s.apple_pt, app_key: s.app_key || (await ensureSecret(env, "app_key")), defaults: DEFAULTS, timezone: tzOf(env) };
+  const reported = await env.DB.prepare("SELECT COALESCE(SUM(count), 0) n FROM installs WHERE method <> 'manual'").first();
+  return { ios_url: s.ios_url, android_url: s.android_url, apple_pt: s.apple_pt, app_key: s.app_key || (await ensureSecret(env, "app_key")), app_installs: reported.n, defaults: DEFAULTS, timezone: tzOf(env) };
 }
 
 // ---------- statistics ----------
@@ -304,7 +315,7 @@ async function install(request, env) {
     const q = new URLSearchParams(String(body.referrer).slice(0, 500));
     if (q.get("utm_source") === "influencer") { slug = str(q.get("utm_campaign"), 40).toLowerCase(); method = "referrer"; }
   }
-  let inf = slug ? await db.prepare("SELECT id, slug FROM influencers WHERE slug = ?").bind(slug).first() : null;
+  let inf = slug ? await db.prepare(`SELECT id, slug FROM influencers WHERE ${BY_CODE}`).bind(slug).first() : null;
   if (!inf && s.salt) {
     const ipHash = (await sha(`${s.salt}|${clientIp(request)}`)).slice(0, 24);
     const os = platform === "unknown" ? "%" : platform;

@@ -4,6 +4,9 @@ pages_build_output_dir = "dist"
 
 [vars]
 TIMEZONE = "Africa/Douala"
+# The short address influencer links are shared under (a second Pages project, same code, same database).
+# Leave empty to use whichever address the dashboard is opened on.
+LINK_HOST = "confi-app.pages.dev"
 
 [[d1_databases]]
 binding = "DB"
