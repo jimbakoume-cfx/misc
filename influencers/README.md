@@ -41,4 +41,9 @@ npm run deploy       # needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 ```
 The Pages project is `confiance-influencers`, bound to the D1 database of the same name (`wrangler.toml`). New
 migrations: `npm run migrate` (the token needs D1 edit rights). The first account is created at `/admin` and asks for
-the `SETUP_CODE` secret of the Pages project; after that, accounts are added from Settings.
+the `SETUP_CODE` secret of the Pages project.
+
+## Team
+Teammates are invited from Settings: enter their address and you get a one-time link (valid 7 days) to send them by
+WhatsApp, e-mail or any other way. They open it and choose their own name and password. The dashboard sends no e-mail
+itself. Pending invitations can be renewed or revoked, and members removed, from the same page.

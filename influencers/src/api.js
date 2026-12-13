@@ -3,6 +3,7 @@ import { DEFAULTS, NETWORKS, RESERVED, SLUG_RE, checkPassword, clientIp, dayOf, 
 
 const COOKIE = "cfi_session";
 const SESSION_DAYS = 30;
+const INVITE_DAYS = 7;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const str = (v, max) => String(v ?? "").trim().slice(0, max);
@@ -40,6 +41,24 @@ export async function api(request, env, url, path) {
       return fail(401, "bad_login");
     }
     return startSession(env, user.id);
+  }
+
+  // An invitation link: anyone holding the token may read who it is for and create that account, once.
+  if (path === "/api/invite" && m === "GET") {
+    const inv = await findInvite(env, url.searchParams.get("token"));
+    return inv ? json({ email: inv.email, invited_by: inv.inviter }) : fail(404, "bad_invite");
+  }
+  if (path === "/api/invite/accept" && m === "POST") {
+    const inv = await findInvite(env, body.token);
+    if (!inv) return fail(404, "bad_invite");
+    const bad = checkAccount({ ...body, email: inv.email });
+    if (bad) return fail(400, bad);
+    // Deleting the invitation first makes the link single-use even if it is opened twice at once.
+    const used = await db.prepare("DELETE FROM invites WHERE id = ?").bind(inv.id).run();
+    if (!used.meta.changes) return fail(404, "bad_invite");
+    if (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(inv.email).first()) return fail(409, "email_taken");
+    const r = await db.prepare("INSERT INTO users (email, name, pass, created_at) VALUES (?,?,?,?)").bind(inv.email, str(body.name, 80), await hashPassword(body.password), now()).run();
+    return startSession(env, r.meta.last_row_id);
   }
 
   const user = await currentUser(request, env);
@@ -128,13 +147,23 @@ export async function api(request, env, url, path) {
   }
 
   if (path === "/api/users" && m === "GET") return json({ users: (await db.prepare("SELECT id, email, name, created_at FROM users ORDER BY id").all()).results, me: user.id });
-  if (path === "/api/users" && m === "POST") {
-    const bad = checkAccount(body);
-    if (bad) return fail(400, bad);
+  if (path === "/api/invites" && m === "GET") {
+    const rows = await db.prepare("SELECT v.id, v.email, v.created_at, v.expires, u.name invited_by FROM invites v LEFT JOIN users u ON u.id = v.invited_by ORDER BY v.id DESC").all();
+    return json({ invites: rows.results.map((v) => ({ ...v, expired: v.expires <= now() })) });
+  }
+  if (path === "/api/invites" && m === "POST") {
     const email = str(body.email, 200).toLowerCase();
+    if (!EMAIL_RE.test(email)) return fail(400, "bad_email");
     if (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return fail(409, "email_taken");
-    await db.prepare("INSERT INTO users (email, name, pass, created_at) VALUES (?,?,?,?)").bind(email, str(body.name, 80), await hashPassword(body.password), now()).run();
-    return json({ ok: true }, 201);
+    // Inviting the same address again replaces the earlier link.
+    const token = randomHex(32), expires = now() + INVITE_DAYS * 86400;
+    await db.batch([db.prepare("DELETE FROM invites WHERE email = ?").bind(email), db.prepare("INSERT INTO invites (email, token_hash, invited_by, created_at, expires) VALUES (?,?,?,?,?)").bind(email, await sha(token), user.id, now(), expires)]);
+    return json({ email, token, expires, days: INVITE_DAYS }, 201);
+  }
+  const inv = path.match(/^\/api\/invites\/(\d+)$/);
+  if (inv && m === "DELETE") {
+    await db.prepare("DELETE FROM invites WHERE id = ?").bind(Number(inv[1])).run();
+    return json({ ok: true });
   }
   const usr = path.match(/^\/api\/users\/(\d+)$/);
   if (usr && m === "DELETE") {
@@ -164,6 +193,10 @@ function checkAccount(body) {
   return "";
 }
 
+async function findInvite(env, token) {
+  if (!/^[a-f0-9]{64}$/.test(String(token ?? ""))) return null;
+  return env.DB.prepare("SELECT v.id, v.email, u.name inviter FROM invites v LEFT JOIN users u ON u.id = v.invited_by WHERE v.token_hash = ? AND v.expires > ?").bind(await sha(token), now()).first();
+}
 function readCookie(request) {
   const m = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]{64})`));
   return m ? m[1] : "";

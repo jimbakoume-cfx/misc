@@ -1,6 +1,6 @@
 // Runs the worker against a throwaway local D1 database: sign-in, links, counting, downloads.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { getPlatformProxy } from "wrangler";
 import worker from "../src/worker.js";
@@ -32,8 +32,10 @@ async function call(path, { method = "GET", body, ua = DESKTOP, ip = "41.202.1.1
 before(async () => {
   proxy = await getPlatformProxy({ configPath: new URL("../wrangler.toml", import.meta.url).pathname, persist: false });
   env = { ...proxy.env, ASSETS: { fetch: async () => new Response("asset", { status: 200 }) } };
-  const sql = readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8").replace(/--.*$/gm, "");
-  for (const stmt of sql.split(";").map((x) => x.trim()).filter(Boolean)) await env.DB.prepare(stmt).run();
+  for (const file of readdirSync(new URL("../migrations/", import.meta.url)).sort()) {
+    const sql = readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8").replace(/--.*$/gm, "");
+    for (const stmt of sql.split(";").map((x) => x.trim()).filter(Boolean)) await env.DB.prepare(stmt).run();
+  }
 });
 after(() => proxy.dispose());
 
@@ -149,10 +151,45 @@ test("settings and team", async () => {
   assert.equal((await call("/api/settings", { method: "PUT", body: { ios_url: "notalink" } })).data.error, "bad_url");
   assert.equal((await call("/api/settings", { method: "PUT", body: { apple_pt: "123456" } })).data.apple_pt, "123456");
   assert.equal(new URL((await call("/aminata", { ua: IPHONE })).headers.get("location")).searchParams.get("pt"), "123456");
-  assert.equal((await call("/api/users", { method: "POST", body: { name: "Bea", email: "bea@example.com", password: "long enough" } })).status, 201);
-  assert.equal((await call("/api/users", { method: "DELETE" })).status, 404);
   assert.equal((await call("/api/users/1", { method: "DELETE" })).data.error, "cannot_remove_yourself");
   assert.equal((await call("/api/password", { method: "POST", body: { current: "nope", password: "new password" } })).data.error, "bad_current");
   assert.equal((await call("/api/password", { method: "POST", body: { current: "correct horse", password: "new password" } })).status, 200);
   assert.equal((await call("/api/session")).data.user.name, "Admin");
+});
+
+test("inviting a teammate", async () => {
+  const admin = cookie;
+  assert.equal((await call("/api/invites", { method: "POST", body: { email: "nope" } })).data.error, "bad_email");
+  assert.equal((await call("/api/invites", { method: "POST", body: { email: "admin@example.com" } })).data.error, "email_taken");
+  assert.equal((await call("/api/invites", { method: "POST", body: { email: "bea@example.com" }, auth: false })).status, 401);
+  const first = (await call("/api/invites", { method: "POST", body: { email: "Bea@Example.com" } })).data;
+  assert.match(first.token, /^[a-f0-9]{64}$/);
+  // Inviting the same address again replaces the first link.
+  const second = (await call("/api/invites", { method: "POST", body: { email: "bea@example.com" } })).data;
+  const list = (await call("/api/invites")).data.invites;
+  assert.deepEqual([list.length, list[0].email, list[0].expired, list[0].invited_by], [1, "bea@example.com", false, "Admin"]);
+  assert.equal((await call(`/api/invite?token=${first.token}`, { auth: false })).status, 404);
+  assert.deepEqual((await call(`/api/invite?token=${second.token}`, { auth: false })).data, { email: "bea@example.com", invited_by: "Admin" });
+
+  // The teammate opens the link, signed out, and chooses a name and password. The address comes from the invitation.
+  assert.equal((await call("/api/invite/accept", { method: "POST", auth: false, body: { token: second.token, name: "Bea", password: "short" } })).data.error, "weak_password");
+  const joined = await call("/api/invite/accept", { method: "POST", auth: false, body: { token: second.token, name: "Bea", email: "someone@else.com", password: "long enough" } });
+  assert.equal(joined.data.user.email, "bea@example.com");
+  cookie = joined.headers.get("set-cookie").split(";")[0];
+  assert.equal((await call("/api/session")).data.user.name, "Bea");
+  assert.equal((await call("/api/invite/accept", { method: "POST", auth: false, body: { token: second.token, name: "Eve", password: "long enough" } })).status, 404); // single use
+  assert.equal((await call("/api/login", { method: "POST", auth: false, body: { email: "bea@example.com", password: "long enough" } })).status, 200);
+
+  // Revoked and expired links stop working.
+  cookie = admin;
+  assert.equal((await call("/api/users")).data.users.length, 2);
+  assert.equal((await call("/api/invites")).data.invites.length, 0);
+  const carl = (await call("/api/invites", { method: "POST", body: { email: "carl@example.com" } })).data;
+  const id = (await call("/api/invites")).data.invites[0].id;
+  await call(`/api/invites/${id}`, { method: "DELETE" });
+  assert.equal((await call(`/api/invite?token=${carl.token}`, { auth: false })).status, 404);
+  const dora = (await call("/api/invites", { method: "POST", body: { email: "dora@example.com" } })).data;
+  await env.DB.prepare("UPDATE invites SET expires = 1 WHERE email = 'dora@example.com'").run();
+  assert.equal((await call("/api/invite/accept", { method: "POST", auth: false, body: { token: dora.token, name: "Dora", password: "long enough" } })).data.error, "bad_invite");
+  assert.equal((await call("/api/invites")).data.invites[0].expired, true);
 });

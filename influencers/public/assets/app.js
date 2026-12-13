@@ -37,7 +37,7 @@ const T = {
     counting_c: "Automatically, in this dashboard: the app tells the dashboard on first launch. This needs a small change in the app, using the key below.",
     app_key: "App key", regenerate: "Regenerate", regen_confirm: "Regenerate the key? The app must be updated with the new key before it can report downloads again.", copy: "Copy", key_copied: "Copied",
     dev_note: "For the app developer",
-    team: "Team", add_user: "Add a teammate", remove: "Remove", you: "you", user_added: "Teammate added", user_removed: "Teammate removed", temp_password: "Password", remove_user: "Remove {name}?", remove_user_text: "They will no longer be able to sign in.",
+    team: "Team", remove: "Remove", you: "you", user_removed: "Teammate removed", remove_user: "Remove {name}?", remove_user_text: "They will no longer be able to sign in.",
     change_password: "Change your password", current_password: "Current password", new_password: "New password", password_changed: "Password changed",
     err_bad_login: "Wrong email or password.", err_too_many_attempts: "Too many attempts. Try again in 15 minutes.", err_bad_code: "This setup code is not right.", err_bad_email: "Enter a valid email address.", err_name_required: "Enter a name.", err_weak_password: "Use at least 8 characters.",
     err_bad_slug: "Use 2 to 40 letters, numbers or dashes for the link code.", err_slug_taken: "This link code is already used.", err_bad_url: "Enter a full link starting with https://", err_bad_pt: "The provider ID is a number.", err_bad_count: "Enter a number of downloads.", err_bad_day: "Choose a day that is not in the future.",
@@ -78,7 +78,7 @@ const T = {
     counting_c: "Automatiquement, dans ce tableau de bord : l'application prévient le tableau de bord au premier lancement. Cela demande une petite modification de l'application, avec la clé ci-dessous.",
     app_key: "Clé de l'application", regenerate: "Régénérer", regen_confirm: "Régénérer la clé ? L'application devra être mise à jour avec la nouvelle clé pour signaler à nouveau les téléchargements.", copy: "Copier", key_copied: "Copié",
     dev_note: "Pour le développeur de l'application",
-    team: "Équipe", add_user: "Ajouter un collègue", remove: "Retirer", you: "vous", user_added: "Collègue ajouté", user_removed: "Collègue retiré", temp_password: "Mot de passe", remove_user: "Retirer {name} ?", remove_user_text: "Cette personne ne pourra plus se connecter.",
+    team: "Équipe", remove: "Retirer", you: "vous", user_removed: "Collègue retiré", remove_user: "Retirer {name} ?", remove_user_text: "Cette personne ne pourra plus se connecter.",
     change_password: "Changer votre mot de passe", current_password: "Mot de passe actuel", new_password: "Nouveau mot de passe", password_changed: "Mot de passe modifié",
     err_bad_login: "E-mail ou mot de passe incorrect.", err_too_many_attempts: "Trop de tentatives. Réessayez dans 15 minutes.", err_bad_code: "Ce code d'installation n'est pas le bon.", err_bad_email: "Saisissez une adresse e-mail valide.", err_name_required: "Saisissez un nom.", err_weak_password: "Utilisez au moins 8 caractères.",
     err_bad_slug: "Utilisez 2 à 40 lettres, chiffres ou tirets pour le code du lien.", err_slug_taken: "Ce code de lien est déjà utilisé.", err_bad_url: "Saisissez un lien complet commençant par https://", err_bad_pt: "L'identifiant fournisseur est un nombre.", err_bad_count: "Saisissez un nombre de téléchargements.", err_bad_day: "Choisissez un jour qui n'est pas dans le futur.",
@@ -449,8 +449,32 @@ async function viewInfluencer(id) {
 Object.assign(T.en, { dev_1: "Call this once, the first time the app is opened after install.", dev_2: "Android: send the string returned by the Play Install Referrer API; it names the influencer exactly.", dev_3: "iPhone: Apple gives no referrer, so the install is credited to the most recent iPhone click from the same network in the last 48 hours. Treat iPhone figures as an estimate." });
 Object.assign(T.fr, { dev_1: "À appeler une seule fois, au premier lancement de l'application après l'installation.", dev_2: "Android : envoyez la chaîne renvoyée par l'API Play Install Referrer ; elle désigne exactement l'influenceur.", dev_3: "iPhone : Apple ne fournit pas de référent ; l'installation est donc attribuée au dernier clic iPhone venu du même réseau dans les 48 dernières heures. Considérez les chiffres iPhone comme une estimation." });
 
+Object.assign(T.en, { invite: "Invite a teammate", invite_hint: "You get a link to send to your teammate. They choose their own name and password. The link works once and expires after {n} days.", invite_btn: "Create invitation", invite_ready: "Invitation for {email}",
+  invite_ready_text: "Send this link to your teammate. It works once and expires on {date}. Nobody is e-mailed automatically.", invite_copy: "Copy link", invite_email: "Send by e-mail", invite_whatsapp: "Send on WhatsApp", invite_copied: "Invitation link copied",
+  invite_msg: "You are invited to the Confiance influencer dashboard. Open this link to create your account (valid until {date}): {link}", invite_subject: "Your invitation to the Confiance influencer dashboard",
+  pending: "Pending invitations", expires_on: "Expires {date}", expired: "Expired", invited_by: "Invited by {name}", new_link: "New link", revoke: "Revoke", revoked: "Invitation revoked", members: "Members",
+  join_title: "Join the team", join_sub: "You were invited as {email}. Choose your name and a password.", join_sub_by: "{name} invited you as {email}. Choose your name and a password.", join_btn: "Create my account",
+  bad_invite_title: "This invitation is no longer valid", bad_invite_sub: "It was already used, revoked, or has expired. Ask a teammate for a new one.", go_sign_in: "Go to sign in", err_bad_invite: "This invitation is no longer valid. Ask for a new one." });
+Object.assign(T.fr, { invite: "Inviter un collègue", invite_hint: "Vous obtenez un lien à envoyer à votre collègue. Il choisit lui-même son nom et son mot de passe. Le lien ne sert qu'une fois et expire après {n} jours.", invite_btn: "Créer l'invitation", invite_ready: "Invitation pour {email}",
+  invite_ready_text: "Envoyez ce lien à votre collègue. Il ne sert qu'une fois et expire le {date}. Aucun e-mail n'est envoyé automatiquement.", invite_copy: "Copier le lien", invite_email: "Envoyer par e-mail", invite_whatsapp: "Envoyer sur WhatsApp", invite_copied: "Lien d'invitation copié",
+  invite_msg: "Vous êtes invité(e) sur le tableau de bord influenceurs de Confiance. Ouvrez ce lien pour créer votre compte (valable jusqu'au {date}) : {link}", invite_subject: "Votre invitation au tableau de bord influenceurs de Confiance",
+  pending: "Invitations en attente", expires_on: "Expire le {date}", expired: "Expirée", invited_by: "Invité par {name}", new_link: "Nouveau lien", revoke: "Annuler", revoked: "Invitation annulée", members: "Membres",
+  join_title: "Rejoindre l'équipe", join_sub: "Vous avez été invité(e) en tant que {email}. Choisissez votre nom et un mot de passe.", join_sub_by: "{name} vous a invité(e) en tant que {email}. Choisissez votre nom et un mot de passe.", join_btn: "Créer mon compte",
+  bad_invite_title: "Cette invitation n'est plus valable", bad_invite_sub: "Elle a déjà été utilisée, annulée, ou a expiré. Demandez-en une nouvelle à un collègue.", go_sign_in: "Aller à la connexion", err_bad_invite: "Cette invitation n'est plus valable. Demandez-en une nouvelle." });
+
+// The invitation link, shown once: copy it, or hand it to the mail app or WhatsApp.
+function inviteDialog(inv) {
+  const link = `${location.origin}/admin/#/invite/${inv.token}`;
+  const date = new Intl.DateTimeFormat(loc(), { dateStyle: "long" }).format(new Date(inv.expires * 1000));
+  const msg = t("invite_msg", { date, link });
+  dialog(t("invite_ready", { email: inv.email }), h("div", { class: "stack" }, h("p", { class: "muted", style: "margin:0" }, t("invite_ready_text", { date })),
+    h("div", { class: "linkbox", style: "padding:10px 12px" }, h("span", { class: "mono" }, link))),
+    [h("a", { class: "btn", href: `https://wa.me/?text=${encodeURIComponent(msg)}`, target: "_blank", rel: "noopener" }, t("invite_whatsapp")),
+      h("a", { class: "btn", href: `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent(t("invite_subject"))}&body=${encodeURIComponent(msg)}` }, t("invite_email")),
+      h("button", { class: "btn primary", type: "button", onclick: () => copy(link, t("invite_copied")) }, icon("copy"), t("invite_copy"))]);
+}
 async function viewSettings() {
-  const [st, team] = await Promise.all([api("/settings"), api("/users")]);
+  const [st, team, pending] = await Promise.all([api("/settings"), api("/users"), api("/invites")]);
   const inline = (els, btn, err) => h("div", { class: "row" }, btn, err);
   const form = (fields, label, action) => {
     const err = h("div", { class: "error", role: "alert" });
@@ -471,12 +495,22 @@ async function viewSettings() {
       h("pre", {}, `POST ${location.origin}/api/v1/install\nX-App-Key: <${t("app_key")}>\nContent-Type: application/json\n\n// Android\n{ "platform": "android", "device_id": "<install id>", "referrer": "<Play Install Referrer>" }\n\n// iPhone\n{ "platform": "ios", "device_id": "<install id>" }\n\n→ { "attributed": true, "influencer": "<code>", "method": "referrer" | "match" }`),
       h("ul", { class: "muted sm", style: "margin:0;padding-left:18px;display:grid;gap:4px" }, ["dev_1", "dev_2", "dev_3"].map((k) => h("li", {}, t(k))))))));
 
-  const uName = h("input", { required: true, maxlength: 80 }), uEmail = h("input", { type: "email", required: true }), uPass = h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" });
-  const people = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("team"))), h("div", { class: "tablewrap" }, h("table", {}, h("tbody", {}, team.users.map((u) => h("tr", {},
-    h("td", {}, h("div", { class: "row" }, h("div", { class: "avatar" }, (u.name[0] || "?").toUpperCase()), h("div", {}, h("div", { class: "name" }, u.name, u.id === team.me && h("span", { class: "muted", style: "font-weight:400" }, ` (${t("you")})`)), h("div", { class: "sub" }, u.email)))),
-    h("td", { class: "r" }, u.id !== team.me && h("button", { class: "btn small danger", type: "button", onclick: () => confirmDialog(t("remove_user", { name: u.name }), t("remove_user_text"), t("remove"), async () => { await api(`/users/${u.id}`, "DELETE"); toast(t("user_removed")); render(); }) }, t("remove")))))))),
-    h("div", { class: "body", style: "border-top:1px solid var(--border)" }, h("div", { style: "font-weight:600;margin-bottom:12px" }, t("add_user")), form([h("div", { class: "two" }, field(t("name"), uName), field(t("email"), uEmail)), field(t("temp_password"), uPass, t("password_hint"))], t("add"),
-      async () => { await api("/users", "POST", { name: uName.value, email: uEmail.value, password: uPass.value }); toast(t("user_added")); render(); })));
+  const invite = async (email) => { const inv = await api("/invites", "POST", { email }); await render(); inviteDialog(inv); };
+  const iEmail = h("input", { type: "email", required: true, placeholder: "prenom@confiance-app.com", autocomplete: "off" });
+  const day = (ts) => new Intl.DateTimeFormat(loc(), { day: "numeric", month: "long" }).format(new Date(ts * 1000));
+  const people = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("team"))),
+    h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { colspan: 2 }, t("members")))), h("tbody", {}, team.users.map((u) => h("tr", {},
+      h("td", {}, h("div", { class: "row" }, h("div", { class: "avatar" }, (u.name[0] || "?").toUpperCase()), h("div", {}, h("div", { class: "name" }, u.name, u.id === team.me && h("span", { class: "muted", style: "font-weight:400" }, ` (${t("you")})`)), h("div", { class: "sub" }, u.email)))),
+      h("td", { class: "r" }, u.id !== team.me && h("button", { class: "btn small danger", type: "button", onclick: () => confirmDialog(t("remove_user", { name: u.name }), t("remove_user_text"), t("remove"), async () => { await api(`/users/${u.id}`, "DELETE"); toast(t("user_removed")); render(); }) }, t("remove")))))),
+      pending.invites.length > 0 && h("thead", {}, h("tr", {}, h("th", { colspan: 2, style: "border-top:1px solid var(--border)" }, t("pending")))),
+      pending.invites.length > 0 && h("tbody", {}, pending.invites.map((v) => h("tr", {},
+        h("td", {}, h("div", { class: "row" }, h("div", { class: "avatar", style: "background:var(--surface-3);color:var(--text-3)" }, "@"), h("div", {}, h("div", { class: "name" }, v.email),
+          h("div", { class: "sub" }, [v.expired ? t("expired") : t("expires_on", { date: day(v.expires) }), v.invited_by && t("invited_by", { name: v.invited_by })].filter(Boolean).join(" · "))))),
+        h("td", { class: "r" }, h("div", { class: "row", style: "justify-content:flex-end" },
+          h("button", { class: "btn small", type: "button", onclick: () => invite(v.email).catch((x) => toast(errText(x), true)) }, t("new_link")),
+          h("button", { class: "btn small danger", type: "button", onclick: async () => { await api(`/invites/${v.id}`, "DELETE"); toast(t("revoked")); render(); } }, t("revoke"))))))))),
+    h("div", { class: "body", style: "border-top:1px solid var(--border)" }, h("div", { style: "font-weight:600" }, t("invite")), h("div", { class: "muted sm", style: "margin:2px 0 12px" }, t("invite_hint", { n: 7 })),
+      form([field(t("email"), iEmail)], t("invite_btn"), async () => { await invite(iEmail.value); })));
 
   const cur = h("input", { type: "password", required: true, autocomplete: "current-password" }), next = h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" });
   const pass = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("change_password"))), h("div", { class: "body" }, form([h("div", { class: "two" }, field(t("current_password"), cur), field(t("new_password"), next, t("password_hint")))], t("save"),
@@ -512,25 +546,48 @@ async function render() {
     if (mine === turn) page.replaceChildren(h("div", { class: "card empty" }, h("p", {}, t("err_generic")), h("button", { class: "btn", type: "button", onclick: render }, "↻")));
   }
 }
-function viewAuth(info) {
+function authScreen(title, sub, content) {
   document.documentElement.lang = lang;
   document.title = `Confiance · ${t("app")}`;
-  const setup = info.setup;
-  const name = h("input", { required: true, maxlength: 80, autocomplete: "name" }), email = h("input", { type: "email", required: true, autocomplete: "username" });
-  const password = h("input", { type: "password", required: true, minlength: setup ? 8 : null, autocomplete: setup ? "new-password" : "current-password" }), code = h("input", { required: true, autocomplete: "off" });
-  const error = h("div", { class: "error", role: "alert" }), submit = h("button", { class: "btn primary", type: "submit", style: "height:42px" }, t(setup ? "create_account" : "sign_in"));
-  const form = h("form", { class: "formgrid", onsubmit: async (e) => {
-    e.preventDefault(); submit.disabled = true; error.textContent = "";
-    try { state.user = (await api(setup ? "/setup" : "/login", "POST", { name: name.value, email: email.value, password: password.value, code: code.value })).user; render(); } catch (x) { error.textContent = errText(x); submit.disabled = false; }
-  } }, setup && field(t("your_name"), name), field(t("email"), email), field(t("password"), password, setup && t("password_hint")), setup && info.needs_code && field(t("setup_code"), code, t("setup_code_hint")), error, submit);
   root.replaceChildren(h("div", { id: "login" },
     h("div", { class: "login-art" }, h("img", { src: "/assets/logo-white.svg", alt: "Confiance" }),
       h("div", {}, h("h2", {}, t("art_title")), h("p", {}, t("art_sub")), h("ul", {}, ["art_1", "art_2", "art_3"].map((k) => h("li", {}, icon("check"), t(k))))), h("small", {}, "© Confiance")),
-    h("div", { class: "login-panel" }, h("div", { class: "login-card" }, h("img", { class: "mobile-logo", src: "/assets/logo-notag.svg", alt: "Confiance" }), h("h1", {}, t(setup ? "setup_title" : "login_title")), h("p", { class: "sub" }, t(setup ? "setup_sub" : "login_sub")), form,
+    h("div", { class: "login-panel" }, h("div", { class: "login-card" }, h("img", { class: "mobile-logo", src: "/assets/logo-notag.svg", alt: "Confiance" }), h("h1", {}, title), h("p", { class: "sub" }, sub), content,
       h("div", { style: "margin-top:20px" }, h("button", { class: "btn ghost small", type: "button", onclick: () => setLang(lang === "fr" ? "en" : "fr") }, icon("globe"), lang === "fr" ? "English" : "Français"))))));
+}
+// A form on a sign-in screen: runs the action, which returns the signed-in user.
+function authForm(fields, label, action) {
+  const error = h("div", { class: "error", role: "alert" }), submit = h("button", { class: "btn primary", type: "submit", style: "height:42px" }, label);
+  return h("form", { class: "formgrid", onsubmit: async (e) => {
+    e.preventDefault(); submit.disabled = true; error.textContent = "";
+    try { state.user = (await action()).user; render(); } catch (x) { error.textContent = errText(x); submit.disabled = false; }
+  } }, fields, error, submit);
+}
+function viewAuth(info) {
+  const setup = info.setup;
+  const name = h("input", { required: true, maxlength: 80, autocomplete: "name" }), email = h("input", { type: "email", required: true, autocomplete: "username" });
+  const password = h("input", { type: "password", required: true, minlength: setup ? 8 : null, autocomplete: setup ? "new-password" : "current-password" }), code = h("input", { required: true, autocomplete: "off" });
+  authScreen(t(setup ? "setup_title" : "login_title"), t(setup ? "setup_sub" : "login_sub"), authForm(
+    [setup && field(t("your_name"), name), field(t("email"), email), field(t("password"), password, setup && t("password_hint")), setup && info.needs_code && field(t("setup_code"), code, t("setup_code_hint"))],
+    t(setup ? "create_account" : "sign_in"), () => api(setup ? "/setup" : "/login", "POST", { name: name.value, email: email.value, password: password.value, code: code.value })));
   (setup ? name : email).focus();
 }
+async function viewInvite(token) {
+  const leave = () => { history.replaceState(null, "", "/admin/#/"); };
+  let inv;
+  try { inv = await api(`/invite?token=${token}`); } catch {
+    return authScreen(t("bad_invite_title"), t("bad_invite_sub"), h("button", { class: "btn primary", type: "button", style: "height:42px", onclick: () => { leave(); boot(); } }, t("go_sign_in")));
+  }
+  const name = h("input", { required: true, maxlength: 80, autocomplete: "name" }), email = h("input", { type: "email", value: inv.email, readonly: true, autocomplete: "username", style: "background:var(--surface-3)" });
+  const password = h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" });
+  authScreen(t("join_title"), inv.invited_by ? t("join_sub_by", { name: inv.invited_by, email: inv.email }) : t("join_sub", { email: inv.email }), authForm(
+    [field(t("your_name"), name), field(t("email"), email), field(t("password"), password, t("password_hint"))], t("join_btn"),
+    async () => { const r = await api("/invite/accept", "POST", { token, name: name.value, password: password.value }); leave(); return r; }));
+  name.focus();
+}
+const inviteToken = () => (location.hash.match(/^#\/invite\/([a-f0-9]{64})$/) || [])[1];
 async function boot() {
+  if (inviteToken()) return viewInvite(inviteToken());
   try {
     const info = await api("/session");
     if (info.user) { state.user = info.user; render(); } else viewAuth(info);
@@ -538,5 +595,5 @@ async function boot() {
     root.replaceChildren(h("div", { class: "page" }, h("div", { class: "card empty" }, h("p", {}, t("err_generic")))));
   }
 }
-addEventListener("hashchange", render);
+addEventListener("hashchange", () => (inviteToken() ? boot() : render()));
 boot();
