@@ -1,0 +1,158 @@
+// Runs the worker against a throwaway local D1 database: sign-in, links, counting, downloads.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { getPlatformProxy } from "wrangler";
+import worker from "../src/worker.js";
+
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 350.0.0.0";
+const ANDROID = "Mozilla/5.0 (Linux; Android 14; SM-A155F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+const CUBOT = "Mozilla/5.0 (Linux; Android 13; CUBOT NOTE 21) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
+const DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+const WHATSAPP = "WhatsApp/2.23.20.0 A";
+const HOST = "https://links.test";
+
+let proxy, env, cookie = "";
+const pending = [];
+const ctx = { waitUntil: (p) => pending.push(p) };
+
+async function call(path, { method = "GET", body, ua = DESKTOP, ip = "41.202.1.1", headers = {}, auth = true, csrf = true } = {}) {
+  const h = { "user-agent": ua, "cf-connecting-ip": ip, ...headers };
+  if (auth && cookie) h.cookie = cookie;
+  if (method !== "GET" && csrf) h["x-cfi"] = "1";
+  if (body !== undefined) h["content-type"] = "application/json";
+  const res = await worker.fetch(new Request(HOST + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual" }), env, ctx);
+  await Promise.all(pending.splice(0));
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch { /* a page */ }
+  return { status: res.status, data, text, headers: res.headers };
+}
+
+before(async () => {
+  proxy = await getPlatformProxy({ configPath: new URL("../wrangler.toml", import.meta.url).pathname, persist: false });
+  env = { ...proxy.env, ASSETS: { fetch: async () => new Response("asset", { status: 200 }) } };
+  const sql = readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8").replace(/--.*$/gm, "");
+  for (const stmt of sql.split(";").map((x) => x.trim()).filter(Boolean)) await env.DB.prepare(stmt).run();
+});
+after(() => proxy.dispose());
+
+test("first account, then sign-in", async () => {
+  assert.equal((await call("/api/session")).data.setup, true);
+  assert.equal((await call("/api/setup", { method: "POST", body: { name: "A", email: "a@b.co", password: "short" } })).data.error, "weak_password");
+  const made = await call("/api/setup", { method: "POST", body: { name: "Admin", email: "Admin@Example.com", password: "correct horse" } });
+  assert.equal(made.status, 200);
+  assert.match(made.headers.get("set-cookie"), /cfi_session=[a-f0-9]{64}; Path=\/; HttpOnly; Secure/);
+  assert.equal((await call("/api/setup", { method: "POST", body: { name: "B", email: "b@b.co", password: "another one" } })).status, 409);
+  assert.equal((await call("/api/login", { method: "POST", body: { email: "admin@example.com", password: "wrong" } })).status, 401);
+  const ok = await call("/api/login", { method: "POST", body: { email: "admin@example.com", password: "correct horse" } });
+  cookie = ok.headers.get("set-cookie").split(";")[0];
+  assert.equal((await call("/api/session")).data.user.email, "admin@example.com");
+});
+
+test("the API needs a session and refuses cross-site writes", async () => {
+  assert.equal((await call("/api/influencers", { auth: false })).status, 401);
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "X", slug: "xx" }, csrf: false })).status, 403);
+});
+
+test("creating influencers", async () => {
+  const a = await call("/api/influencers", { method: "POST", body: { name: "Aminata Diallo", slug: "Aminata", network: "instagram", handle: "@aminata" } });
+  assert.equal(a.status, 201);
+  assert.equal(a.data.slug, "aminata");
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Other", slug: "aminata" } })).status, 409);
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Other", slug: "admin" } })).data.error, "bad_slug");
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Other", slug: "a b" } })).data.error, "bad_slug");
+  assert.equal((await call("/api/influencers", { method: "POST", body: { name: "Paul", slug: "paul", network: "tiktok" } })).status, 201);
+});
+
+test("a link sends each phone to its store and counts the click", async () => {
+  const ios = await call("/aminata", { ua: IPHONE, ip: "41.202.1.10" });
+  assert.equal(ios.status, 302);
+  const iosTo = new URL(ios.headers.get("location"));
+  assert.equal(iosTo.hostname, "apps.apple.com");
+  assert.equal(iosTo.searchParams.get("ct"), "aminata");
+
+  const and = await call("/Aminata/", { ua: ANDROID, ip: "41.202.1.11" });
+  const andTo = new URL(and.headers.get("location"));
+  assert.equal(andTo.hostname, "play.google.com");
+  assert.equal(andTo.searchParams.get("id"), "com.confiance.rider");
+  assert.equal(andTo.searchParams.get("referrer"), "utm_source=influencer&utm_medium=link&utm_campaign=aminata");
+
+  assert.equal((await call("/aminata", { ua: CUBOT, ip: "41.202.1.12" })).status, 302); // a Cubot phone is not a bot
+  const page = await call("/aminata", { ua: DESKTOP, ip: "41.202.1.13" });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /apps\.apple\.com/);
+  assert.match(page.text, /Aminata Diallo/);
+  assert.match(page.text, /\/qr\/aminata\.svg/);
+
+  // Link previews, prefetches and HEAD requests see the page and are not clicks.
+  assert.equal((await call("/aminata", { ua: WHATSAPP })).status, 200);
+  assert.equal((await call("/aminata", { ua: "facebookexternalhit/1.1 Facebot Twitterbot/1.0" })).status, 200);
+  assert.equal((await call("/aminata", { ua: IPHONE, headers: { "sec-purpose": "prefetch" } })).status, 200);
+  await call("/aminata", { ua: IPHONE, ip: "41.202.1.10" }); // the same person again: a click, not a new visitor
+
+  const { data } = await call("/api/overview?range=7");
+  assert.deepEqual([data.totals.clicks, data.totals.uniques, data.totals.ios, data.totals.android, data.totals.other], [5, 4, 2, 2, 1]);
+  assert.equal(data.sources.find((x) => x.k === "instagram").n, 2);
+  assert.equal(data.series.length, 1);
+  assert.equal(data.influencers[0].slug, "aminata");
+  assert.equal(data.influencers[0].clicks, 5);
+});
+
+test("QR scans are their own source; unknown codes still reach the store", async () => {
+  await call("/paul?s=qr", { ua: ANDROID, ip: "41.202.2.1" });
+  const { data } = await call("/api/influencers/2?range=7");
+  assert.equal(data.sources[0].k, "qr");
+  const lost = await call("/nobody", { ua: IPHONE });
+  assert.equal(lost.headers.get("location"), "https://apps.apple.com/cm/app/confiance-vtc-premium/id6798350341");
+  assert.equal((await call("/", { ua: IPHONE })).status, 200);
+  assert.match((await call("/qr/paul.svg")).text, /^<svg/);
+  assert.equal((await call("/assets/app.css")).text, "asset");
+});
+
+test("a paused link still works but is not counted", async () => {
+  await call("/api/influencers/2", { method: "PATCH", body: { active: false } });
+  assert.equal((await call("/paul", { ua: ANDROID, ip: "41.202.2.2" })).status, 302);
+  assert.equal((await call("/api/influencers/2?range=7")).data.totals.clicks, 1);
+  await call("/api/influencers/2", { method: "PATCH", body: { active: true } });
+});
+
+test("installs reported by the app", async () => {
+  const key = (await call("/api/settings")).data.app_key;
+  const post = (body, ip, k = key) => call("/api/v1/install", { method: "POST", body, ip, auth: false, csrf: false, headers: { "x-app-key": k } });
+  assert.equal((await post({ platform: "android", device_id: "d0" }, "1.1.1.1", "nope")).status, 401);
+  const ref = await post({ platform: "android", device_id: "d1", referrer: "utm_source=influencer&utm_medium=link&utm_campaign=aminata" }, "9.9.9.9");
+  assert.deepEqual([ref.data.attributed, ref.data.influencer, ref.data.method], [true, "aminata", "referrer"]);
+  assert.equal((await post({ platform: "android", device_id: "d1", referrer: "utm_source=influencer&utm_campaign=aminata" }, "9.9.9.9")).data.duplicate, true);
+  assert.equal((await post({ platform: "android", device_id: "d2", referrer: "utm_source=google-play&utm_medium=organic" }, "9.9.9.9")).data.attributed, false);
+  // An iPhone has no referrer: matched to the iPhone click from the same address.
+  const match = await post({ platform: "ios", device_id: "d3" }, "41.202.1.10");
+  assert.deepEqual([match.data.attributed, match.data.influencer, match.data.method], [true, "aminata", "match"]);
+  assert.equal((await post({ platform: "ios", device_id: "d4" }, "41.202.1.11")).data.attributed, false); // that address clicked on Android only
+  assert.equal((await call("/api/influencers/1?range=7")).data.totals.downloads, 2);
+});
+
+test("downloads entered by hand, and deleting", async () => {
+  assert.equal((await call("/api/influencers/1/installs", { method: "POST", body: { count: 0 } })).data.error, "bad_count");
+  assert.equal((await call("/api/influencers/1/installs", { method: "POST", body: { count: 3, day: "2999-01-01" } })).data.error, "bad_day");
+  assert.equal((await call("/api/influencers/1/installs", { method: "POST", body: { count: 12, platform: "ios", note: "App Store Connect" } })).status, 201);
+  const one = (await call("/api/influencers/1?range=30")).data;
+  assert.deepEqual([one.totals.downloads, one.totals.downloads_manual, one.manual.length], [14, 12, 1]);
+  await call(`/api/installs/${one.manual[0].id}`, { method: "DELETE" });
+  assert.equal((await call("/api/influencers/1?range=all")).data.totals.downloads, 2);
+  assert.equal((await call("/api/influencers/2", { method: "DELETE" })).status, 200);
+  assert.equal((await call("/api/influencers/2")).status, 404);
+  assert.equal((await call("/api/influencers")).data.influencers.length, 1);
+});
+
+test("settings and team", async () => {
+  assert.equal((await call("/api/settings", { method: "PUT", body: { ios_url: "notalink" } })).data.error, "bad_url");
+  assert.equal((await call("/api/settings", { method: "PUT", body: { apple_pt: "123456" } })).data.apple_pt, "123456");
+  assert.equal(new URL((await call("/aminata", { ua: IPHONE })).headers.get("location")).searchParams.get("pt"), "123456");
+  assert.equal((await call("/api/users", { method: "POST", body: { name: "Bea", email: "bea@example.com", password: "long enough" } })).status, 201);
+  assert.equal((await call("/api/users", { method: "DELETE" })).status, 404);
+  assert.equal((await call("/api/users/1", { method: "DELETE" })).data.error, "cannot_remove_yourself");
+  assert.equal((await call("/api/password", { method: "POST", body: { current: "nope", password: "new password" } })).data.error, "bad_current");
+  assert.equal((await call("/api/password", { method: "POST", body: { current: "correct horse", password: "new password" } })).status, 200);
+  assert.equal((await call("/api/session")).data.user.name, "Admin");
+});

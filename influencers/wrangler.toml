@@ -1,0 +1,12 @@
+name = "confiance-influencers"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+[vars]
+TIMEZONE = "Africa/Douala"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "confiance-influencers"
+database_id = "c48e0f32-2163-44cd-8861-5e1e96c0b4d2"
+migrations_dir = "migrations"
