@@ -557,10 +557,16 @@ class AgentService : Service() {
             } catch (e: java.io.IOException) { keep = true; throw e }
             if (!actual.equals(sha256, ignoreCase = true)) throw IllegalStateException("checksum mismatch")
             val info = packageManager.getPackageArchiveInfo(file.path, 0)
-                ?: throw IllegalStateException("invalid apk")
-            if (info.packageName != pkg) throw IllegalStateException("wrong package (${info.packageName})")
-            Installer.install(this, file, pkg)
-            Log.i(TAG, "install committed: $pkg")
+            if (info == null && Installer.isBundle(file)) {
+                // An .apkm: several APK pieces in one file. Android checks that they carry [pkg].
+                val parts = Installer.installBundle(this, file, pkg)
+                Log.i(TAG, "bundle install committed: $pkg (${parts.size} pieces)")
+            } else {
+                if (info == null) throw IllegalStateException("invalid apk")
+                if (info.packageName != pkg) throw IllegalStateException("wrong package (${info.packageName})")
+                Installer.install(this, file, pkg)
+                Log.i(TAG, "install committed: $pkg")
+            }
         } finally {
             // The session holds its own copy once commit() returned; only an interrupted download is kept.
             if (!keep) runCatching { file.delete() }
@@ -582,7 +588,14 @@ class AgentService : Service() {
             } catch (t: Throwable) {
                 Log.w(TAG, "install $pkg failed: ${t.message}")
                 val msg = "install $pkg: ${t.message ?: t.javaClass.simpleName}".take(200)
-                Prefs(this).apply { installError = msg; lastError = msg }
+                Prefs(this).apply {
+                    installError = msg; lastError = msg
+                    // Not a network problem: the file itself is wrong for this phone. Space the retries out like a refusal.
+                    if (t !is java.io.IOException) installFails = installFails.apply {
+                        val f = optJSONObject(pkg) ?: JSONObject().put("sha", sha256)
+                        put(pkg, f.put("n", f.optInt("n") + 1))
+                    }
+                }
             }
         }
         return true

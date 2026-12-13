@@ -18,7 +18,47 @@ import java.io.File
  * apps from `policy.installApps` / the `install` command. [pkg] is the package the APK must carry.
  */
 object Installer {
-    fun install(ctx: Context, apk: File, pkg: String = ctx.packageName) {
+    fun install(ctx: Context, apk: File, pkg: String = ctx.packageName) =
+        commit(ctx, pkg) { session ->
+            apk.inputStream().use { input ->
+                session.openWrite("agent.apk", 0, apk.length()).use { out ->
+                    input.copyTo(out)
+                    session.fsync(out)
+                }
+            }
+        }
+
+    /** True when [file] is a bundle of split APKs (an .apkm): a zip with .apk files inside instead of an app. */
+    fun isBundle(file: File): Boolean = runCatching {
+        java.util.zip.ZipFile(file).use { zip ->
+            zip.getEntry("AndroidManifest.xml") == null && zip.entries().asSequence().any { !it.isDirectory && it.name.endsWith(".apk", true) }
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Installs an .apkm bundle: the base and, among its pieces, those that fit this phone ([Splits.pick]), all in
+     * one session as Android requires. Returns the names installed. Android itself checks that the pieces belong
+     * to [pkg] and to each other, and fails the install otherwise.
+     */
+    fun installBundle(ctx: Context, bundle: File, pkg: String): List<String> {
+        java.util.zip.ZipFile(bundle).use { zip ->
+            val entries = zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".apk", true) }.toList()
+            val chosen = Splits.pick(entries.map { it.name }, Build.SUPPORTED_ABIS.toList(), ctx.resources.displayMetrics.densityDpi)
+            commit(ctx, pkg) { session ->
+                for (e in entries.filter { it.name in chosen }) {
+                    zip.getInputStream(e).use { input ->
+                        session.openWrite(e.name.substringAfterLast('/'), 0, e.size).use { out ->
+                            input.copyTo(out)
+                            session.fsync(out)
+                        }
+                    }
+                }
+            }
+            return chosen
+        }
+    }
+
+    private fun commit(ctx: Context, pkg: String, write: (PackageInstaller.Session) -> Unit) {
         val pi = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(pkg)
@@ -28,12 +68,7 @@ object Installer {
         runCatching { params.setInstallReason(PackageManager.INSTALL_REASON_POLICY) }
         val id = pi.createSession(params)
         pi.openSession(id).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("agent.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out)
-                    session.fsync(out)
-                }
-            }
+            try { write(session) } catch (t: Throwable) { runCatching { session.abandon() }; throw t }
             // Another app than this one is new to the phone: see Policy.pauseAppScan.
             if (pkg != ctx.packageName) runCatching { Policy.pauseAppScan(ctx) }
             val intent = Intent(ctx, InstallResultReceiver::class.java).putExtra("pkg", pkg)
