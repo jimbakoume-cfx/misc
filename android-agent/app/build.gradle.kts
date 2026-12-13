@@ -18,8 +18,8 @@ android {
         applicationId = "com.cofilo.kiosk"
         minSdk = 26
         targetSdk = 34
-        versionCode = 32
-        versionName = "1.4.19"
+        versionCode = 33
+        versionName = "1.4.20"
         // Servers the USB setup may point a phone at (comma-separated hosts; empty = any https host).
         buildConfigField("String", "ALLOWED_SERVER_HOSTS", "\"qzkoowbcngcdnhqystwz.supabase.co,confiance-kiosk.pages.dev,jimbakoume-cfx.github.io\"")
     }
@@ -58,4 +58,5 @@ android {
 dependencies {
     // WebSocket client for the instant "wake up" channel (Supabase Realtime).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
 }

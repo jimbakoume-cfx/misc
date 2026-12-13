@@ -1061,28 +1061,65 @@ async function sendApk(file, show) {
   }
   return { keys, sha256, size: file.size };
 }
-/** Package name and version of an APK, read from its manifest in the browser (nothing is uploaded). Null when unreadable. */
+/** What a zip holds, from its table of contents at the end of the file (nothing is unpacked). Null when not a zip. */
+async function zipEntries(file) {
+  const u8 = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+  const tail = await u8(Math.max(0, file.size - 66000), file.size), tv = new DataView(tail.buffer);
+  let e = -1; for (let n = tail.length - 22; n >= 0; n--) if (tv.getUint32(n, true) === 0x06054b50) { e = n; break; }
+  if (e < 0) return null;
+  const cdSize = tv.getUint32(e + 12, true), cdOff = tv.getUint32(e + 16, true);
+  const cd = await u8(cdOff, cdOff + cdSize), cv = new DataView(cd.buffer), out = new Map();
+  let q = 0;
+  while (q + 46 <= cd.length && cv.getUint32(q, true) === 0x02014b50) {
+    const nameLen = cv.getUint16(q + 28, true), extra = cv.getUint16(q + 30, true), comment = cv.getUint16(q + 32, true);
+    out.set(new TextDecoder().decode(cd.subarray(q + 46, q + 46 + nameLen)), { method: cv.getUint16(q + 10, true), csize: cv.getUint32(q + 20, true), usize: cv.getUint32(q + 24, true), off: cv.getUint32(q + 42, true) });
+    q += 46 + nameLen + extra + comment;
+  }
+  return out;
+}
+/** Where one entry's bytes start in the file. */
+async function zipStart(file, entry) {
+  const lv = new DataView(await file.slice(entry.off, entry.off + 30).arrayBuffer());
+  return entry.off + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
+}
+/** One small entry, unpacked. */
+async function zipRead(file, entry) {
+  const start = await zipStart(file, entry);
+  const data = new Uint8Array(await file.slice(start, start + entry.csize).arrayBuffer());
+  if (entry.method === 0) return data;
+  if (entry.method !== 8) throw new Error("unsupported compression");
+  return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+}
+const APK_ABIS = ["arm64_v8a", "armeabi_v7a", "armeabi", "x86", "x86_64"];
+const BUNDLE_MIN_KIOSK = 33; // version code of kiosk 1.4.20, the first that installs .apkm bundles
+/**
+ * Package name and version of an app file, read in the browser (nothing is uploaded). Null when unreadable.
+ * An .apk carries them in its manifest. An .apkm (APKMirror) is a zip of several APK pieces: they are read from the
+ * base piece when it is stored as is, else from the bundle's own info.json; `bundle`, `pieces` and `abis` describe it.
+ */
 async function readApk(file) {
   try {
-    const u8 = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
-    const tail = await u8(Math.max(0, file.size - 66000), file.size), tv = new DataView(tail.buffer);
-    let e = -1; for (let k = tail.length - 22; k >= 0; k--) if (tv.getUint32(k, true) === 0x06054b50) { e = k; break; }
-    if (e < 0) return null;
-    const cdSize = tv.getUint32(e + 12, true), cdOff = tv.getUint32(e + 16, true);
-    const cd = await u8(cdOff, cdOff + cdSize), cv = new DataView(cd.buffer);
-    let q = 0, entry = null;
-    while (q + 46 <= cd.length && cv.getUint32(q, true) === 0x02014b50) {
-      const nameLen = cv.getUint16(q + 28, true), extra = cv.getUint16(q + 30, true), comment = cv.getUint16(q + 32, true);
-      if (new TextDecoder().decode(cd.subarray(q + 46, q + 46 + nameLen)) === "AndroidManifest.xml") { entry = { method: cv.getUint16(q + 10, true), csize: cv.getUint32(q + 20, true), off: cv.getUint32(q + 42, true) }; break; }
-      q += 46 + nameLen + extra + comment;
+    const entries = await zipEntries(file); if (!entries) return null;
+    const man = entries.get("AndroidManifest.xml");
+    if (man) return parseManifest(await zipRead(file, man));
+    const apks = [...entries.keys()].filter((n) => /\.apk$/i.test(n));
+    if (!apks.length) return null;
+    const out = { bundle: true, pieces: apks.length, abis: APK_ABIS.filter((a) => apks.some((n) => n.replace(/\.apk$/i, "").endsWith("config." + a))) };
+    const baseName = apks.find((n) => /(^|\/)base\.apk$/i.test(n)) ?? apks.find((n) => !/config\./.test(n));
+    const base = baseName && entries.get(baseName);
+    if (base && base.method === 0) {
+      const start = await zipStart(file, base), inner = await readApk(file.slice(start, start + base.csize));
+      if (inner?.pkg) Object.assign(out, { pkg: inner.pkg, versionCode: inner.versionCode, versionName: inner.versionName });
     }
-    if (!entry) return null;
-    const lv = new DataView((await u8(entry.off, entry.off + 30)).buffer);
-    const start = entry.off + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
-    let data = await u8(start, start + entry.csize);
-    if (entry.method === 8) data = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
-    else if (entry.method !== 0) return null;
-    return parseManifest(data);
+    const info = entries.get("info.json");
+    if (info && info.usize < 300000) {
+      try {
+        const j = JSON.parse(new TextDecoder().decode(await zipRead(file, info)));
+        out.pkg ??= j.pname; out.versionCode ??= Number(j.versioncode) || undefined; out.versionName ??= j.release_version;
+        out.label = j.app_name || j.apk_title || undefined;
+      } catch { /* the base piece, or the person, gives the details */ }
+    }
+    return out;
   } catch { return null; }
 }
 /** Android's binary XML: the string pool, then the first tag (<manifest>) with package, versionCode and versionName. */
@@ -1149,7 +1186,7 @@ pages.releases = {
 
     <div class="card section"><div class="hd"><div><h3>${t("m.h")}</h3><p>${t("m.p")}</p></div></div>
       ${canWrite() ? `<div class="pad uploader">
-        <label class="filepick" for="mFile">${ic("download")}<span><b id="mPickT">${t("m.pick")}</b><small id="mPickS">${t("m.pick.h")}</small></span><input type="file" id="mFile" accept=".apk"></label>
+        <label class="filepick" for="mFile">${ic("download")}<span><b id="mPickT">${t("m.pick")}</b><small id="mPickS">${t("m.pick.h")}</small></span><input type="file" id="mFile" accept=".apk,.apkm"></label>
         <div id="mForm" class="hidden">
           <div class="banner bad hidden" id="mErr" style="margin-top:12px">${ic("alert")}<div class="t"><b id="mErrT"></b><span id="mErrP"></span></div></div>
           <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 12px">
@@ -1159,6 +1196,7 @@ pages.releases = {
             <div class="field"><label for="mVCode">${t("r.vcode")}</label><input id="mVCode" type="number" placeholder="120"></div>
           </div>
           <p class="hint" id="mAuto"></p>
+          <div class="banner hidden" id="mBundle" style="margin-top:12px">${ic("layers")}<div class="t"><b id="mBundleT"></b><span id="mBundleP"></span></div></div>
           <div class="banner warn hidden" id="mLarge" style="margin-top:12px">${ic("info")}<div class="t"><b id="mLargeT"></b><span id="mLargeP"></span></div></div>
           ${check("mAllow", t("m.allow"), t("m.allow.h"), true)}
           <div class="progress hidden" id="mProg"><i></i></div><p class="hint hidden" id="mProgT"></p>
@@ -1202,8 +1240,28 @@ pages.releases = {
       const info = await readApk(f);
       $("#mPkg").value = info?.pkg ?? ""; $("#mVName").value = info?.versionName ?? ""; $("#mVCode").value = info?.versionCode ?? "";
       const known = info && (managed.find((m) => m.pkg === info.pkg)?.label || apps.find((a) => a.pkg === info.pkg && a.label !== a.pkg)?.label);
-      $("#mLabel").value = known || f.name.replace(/\.apk$/i, "").replace(/[-_]+/g, " ").replace(/\s*v?\d+(\.\d+)+.*$/, "").trim();
-      $("#mAuto").textContent = info ? t("m.auto.ok") : t("m.auto.no");
+      $("#mLabel").value = known || info?.label || f.name.replace(/\.apkm?$/i, "").replace(/[-_]+/g, " ").replace(/\s*v?\d+(\.\d+)+.*$/, "").trim();
+      $("#mAuto").textContent = info?.pkg ? t("m.auto.ok") : t("m.auto.no");
+      // An .apkm is a bundle of APK pieces. Say what is inside, and make sure every phone can install one: that
+      // needs kiosk 1.4.20; an older kiosk would download the file again and again without installing it.
+      const box = $("#mBundle"); box.classList.toggle("hidden", !info?.bundle); box.className = `banner ${info?.bundle ? "" : "hidden"}`;
+      if (info?.bundle) {
+        const abis = info.abis.map((a) => a.replace("_", "-"));
+        let state = "", text = t("m.bundle.p", { n: info.pieces }) + (abis.length ? " " + t("m.bundle.abis", { list: abis.join(", ") }) : "");
+        if (abis.length && !abis.some((a) => a.startsWith("arm"))) { state = "bad"; text += " " + t("m.bundle.noarm"); }
+        try {
+          const [st, ds, rs] = await Promise.all([get("/api/settings"), get("/api/devices"), get("/api/releases")]);
+          const old = ds.filter((d) => d.agentVersionCode && d.agentVersionCode < BUNDLE_MIN_KIOSK);
+          const names = old.slice(0, 5).map((d) => d.name).join(", ") + (old.length > 5 ? t("m.bundle.more", { n: old.length - 5 }) : "");
+          // Phones on an older kiosk can only catch up if the kiosk version that installs bundles is published and
+          // automatic updates are on. Otherwise sending the file would have them download it in vain.
+          const published = (rs[0]?.versionCode ?? 0) >= BUNDLE_MIN_KIOSK;
+          if (old.length && !published) { state = "bad"; text += " " + t("m.bundle.nokiosk", { n: old.length }); $("#mUpload").disabled = true; }
+          else if (old.length && !st.autoUpdate) { state = "bad"; text += " " + t("m.bundle.old.block", { n: old.length, names }); $("#mUpload").disabled = true; }
+          else if (old.length) { state ||= "warn"; text += " " + t("m.bundle.old", { n: old.length, names }); }
+        } catch { /* the check is a courtesy */ }
+        box.className = `banner ${state}`; $("#mBundleT").textContent = t("m.bundle.h"); $("#mBundleP").textContent = text;
+      }
     });
     $("#mUpload")?.addEventListener("click", (e) => busy(e.currentTarget, async () => {
       const f = $("#mFile").files[0]; if (!f) return toast(t("r.choose"), "err");
