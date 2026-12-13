@@ -452,12 +452,16 @@ Object.assign(T.fr, { dev_1: "À appeler une seule fois, au premier lancement de
 Object.assign(T.en, { invite: "Invite a teammate", invite_hint: "You get a link to send to your teammate. They choose their own name and password. The link works once and expires after {n} days.", invite_btn: "Create invitation", invite_ready: "Invitation for {email}",
   invite_ready_text: "Send this link to your teammate. It works once and expires on {date}. Nobody is e-mailed automatically.", invite_copy: "Copy link", invite_email: "Send by e-mail", invite_whatsapp: "Send on WhatsApp", invite_copied: "Invitation link copied",
   invite_msg: "You are invited to the Confiance influencer dashboard. Open this link to create your account (valid until {date}): {link}", invite_subject: "Your invitation to the Confiance influencer dashboard",
+  role: "Role", role_admin: "Admin", role_member: "Member", role_changed: "Role changed", role_hint: "Admins can invite and remove people and change roles. Members can do everything else.", admins_only: "Only admins can invite or remove people.",
+  err_admin_only: "Only admins can do this.", err_cannot_change_own_role: "You cannot change your own role.",
   pending: "Pending invitations", expires_on: "Expires {date}", expired: "Expired", invited_by: "Invited by {name}", new_link: "New link", revoke: "Revoke", revoked: "Invitation revoked", members: "Members",
   join_title: "Join the team", join_sub: "You were invited as {email}. Choose your name and a password.", join_sub_by: "{name} invited you as {email}. Choose your name and a password.", join_btn: "Create my account",
   bad_invite_title: "This invitation is no longer valid", bad_invite_sub: "It was already used, revoked, or has expired. Ask a teammate for a new one.", go_sign_in: "Go to sign in", err_bad_invite: "This invitation is no longer valid. Ask for a new one." });
 Object.assign(T.fr, { invite: "Inviter un collègue", invite_hint: "Vous obtenez un lien à envoyer à votre collègue. Il choisit lui-même son nom et son mot de passe. Le lien ne sert qu'une fois et expire après {n} jours.", invite_btn: "Créer l'invitation", invite_ready: "Invitation pour {email}",
   invite_ready_text: "Envoyez ce lien à votre collègue. Il ne sert qu'une fois et expire le {date}. Aucun e-mail n'est envoyé automatiquement.", invite_copy: "Copier le lien", invite_email: "Envoyer par e-mail", invite_whatsapp: "Envoyer sur WhatsApp", invite_copied: "Lien d'invitation copié",
   invite_msg: "Vous êtes invité(e) sur le tableau de bord influenceurs de Confiance. Ouvrez ce lien pour créer votre compte (valable jusqu'au {date}) : {link}", invite_subject: "Votre invitation au tableau de bord influenceurs de Confiance",
+  role: "Rôle", role_admin: "Administrateur", role_member: "Membre", role_changed: "Rôle modifié", role_hint: "Les administrateurs peuvent inviter et retirer des personnes et changer les rôles. Les membres peuvent faire tout le reste.", admins_only: "Seuls les administrateurs peuvent inviter ou retirer des personnes.",
+  err_admin_only: "Seuls les administrateurs peuvent faire cela.", err_cannot_change_own_role: "Vous ne pouvez pas changer votre propre rôle.",
   pending: "Invitations en attente", expires_on: "Expire le {date}", expired: "Expirée", invited_by: "Invité par {name}", new_link: "Nouveau lien", revoke: "Annuler", revoked: "Invitation annulée", members: "Membres",
   join_title: "Rejoindre l'équipe", join_sub: "Vous avez été invité(e) en tant que {email}. Choisissez votre nom et un mot de passe.", join_sub_by: "{name} vous a invité(e) en tant que {email}. Choisissez votre nom et un mot de passe.", join_btn: "Créer mon compte",
   bad_invite_title: "Cette invitation n'est plus valable", bad_invite_sub: "Elle a déjà été utilisée, annulée, ou a expiré. Demandez-en une nouvelle à un collègue.", go_sign_in: "Aller à la connexion", err_bad_invite: "Cette invitation n'est plus valable. Demandez-en une nouvelle." });
@@ -474,7 +478,8 @@ function inviteDialog(inv) {
       h("button", { class: "btn primary", type: "button", onclick: () => copy(link, t("invite_copied")) }, icon("copy"), t("invite_copy"))]);
 }
 async function viewSettings() {
-  const [st, team, pending] = await Promise.all([api("/settings"), api("/users"), api("/invites")]);
+  const [st, team] = await Promise.all([api("/settings"), api("/users")]);
+  const pending = team.admin ? await api("/invites") : { invites: [] }; // only admins see and manage invitations
   const inline = (els, btn, err) => h("div", { class: "row" }, btn, err);
   const form = (fields, label, action) => {
     const err = h("div", { class: "error", role: "alert" });
@@ -495,22 +500,28 @@ async function viewSettings() {
       h("pre", {}, `POST ${location.origin}/api/v1/install\nX-App-Key: <${t("app_key")}>\nContent-Type: application/json\n\n// Android\n{ "platform": "android", "device_id": "<install id>", "referrer": "<Play Install Referrer>" }\n\n// iPhone\n{ "platform": "ios", "device_id": "<install id>" }\n\n→ { "attributed": true, "influencer": "<code>", "method": "referrer" | "match" }`),
       h("ul", { class: "muted sm", style: "margin:0;padding-left:18px;display:grid;gap:4px" }, ["dev_1", "dev_2", "dev_3"].map((k) => h("li", {}, t(k))))))));
 
-  const invite = async (email) => { const inv = await api("/invites", "POST", { email }); await render(); inviteDialog(inv); };
+  const invite = async (email, role) => { const inv = await api("/invites", "POST", { email, role }); await render(); inviteDialog(inv); };
+  const roles = (value) => h("select", { value, "aria-label": t("role"), style: "width:auto;height:32px;font-size:13px" }, ["admin", "member"].map((r) => h("option", { value: r }, t(`role_${r}`))));
+  const roleBadge = (role) => h("span", { class: "badge plain" }, t(`role_${role}`));
+  const iRole = roles("member");
   const iEmail = h("input", { type: "email", required: true, placeholder: "prenom@confiance-app.com", autocomplete: "off" });
   const day = (ts) => new Intl.DateTimeFormat(loc(), { day: "numeric", month: "long" }).format(new Date(ts * 1000));
   const people = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("team"))),
     h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, h("th", { colspan: 2 }, t("members")))), h("tbody", {}, team.users.map((u) => h("tr", {},
       h("td", {}, h("div", { class: "row" }, h("div", { class: "avatar" }, (u.name[0] || "?").toUpperCase()), h("div", {}, h("div", { class: "name" }, u.name, u.id === team.me && h("span", { class: "muted", style: "font-weight:400" }, ` (${t("you")})`)), h("div", { class: "sub" }, u.email)))),
-      h("td", { class: "r" }, u.id !== team.me && h("button", { class: "btn small danger", type: "button", onclick: () => confirmDialog(t("remove_user", { name: u.name }), t("remove_user_text"), t("remove"), async () => { await api(`/users/${u.id}`, "DELETE"); toast(t("user_removed")); render(); }) }, t("remove")))))),
+      h("td", { class: "r" }, team.admin && u.id !== team.me ? h("div", { class: "row", style: "justify-content:flex-end" },
+        Object.assign(roles(u.role), { onchange: async (e) => { try { await api(`/users/${u.id}`, "PATCH", { role: e.target.value }); toast(t("role_changed")); } catch (x) { toast(errText(x), true); } render(); } }),
+        h("button", { class: "btn small danger", type: "button", onclick: () => confirmDialog(t("remove_user", { name: u.name }), t("remove_user_text"), t("remove"), async () => { await api(`/users/${u.id}`, "DELETE"); toast(t("user_removed")); render(); }) }, t("remove"))) : roleBadge(u.role))))),
       pending.invites.length > 0 && h("thead", {}, h("tr", {}, h("th", { colspan: 2, style: "border-top:1px solid var(--border)" }, t("pending")))),
       pending.invites.length > 0 && h("tbody", {}, pending.invites.map((v) => h("tr", {},
         h("td", {}, h("div", { class: "row" }, h("div", { class: "avatar", style: "background:var(--surface-3);color:var(--text-3)" }, "@"), h("div", {}, h("div", { class: "name" }, v.email),
-          h("div", { class: "sub" }, [v.expired ? t("expired") : t("expires_on", { date: day(v.expires) }), v.invited_by && t("invited_by", { name: v.invited_by })].filter(Boolean).join(" · "))))),
+          h("div", { class: "sub" }, [t(`role_${v.role}`), v.expired ? t("expired") : t("expires_on", { date: day(v.expires) }), v.invited_by && t("invited_by", { name: v.invited_by })].filter(Boolean).join(" · "))))),
         h("td", { class: "r" }, h("div", { class: "row", style: "justify-content:flex-end" },
-          h("button", { class: "btn small", type: "button", onclick: () => invite(v.email).catch((x) => toast(errText(x), true)) }, t("new_link")),
+          h("button", { class: "btn small", type: "button", onclick: () => invite(v.email, v.role).catch((x) => toast(errText(x), true)) }, t("new_link")),
           h("button", { class: "btn small danger", type: "button", onclick: async () => { await api(`/invites/${v.id}`, "DELETE"); toast(t("revoked")); render(); } }, t("revoke"))))))))),
-    h("div", { class: "body", style: "border-top:1px solid var(--border)" }, h("div", { style: "font-weight:600" }, t("invite")), h("div", { class: "muted sm", style: "margin:2px 0 12px" }, t("invite_hint", { n: 7 })),
-      form([field(t("email"), iEmail)], t("invite_btn"), async () => { await invite(iEmail.value); })));
+    team.admin ? h("div", { class: "body", style: "border-top:1px solid var(--border)" }, h("div", { style: "font-weight:600" }, t("invite")), h("div", { class: "muted sm", style: "margin:2px 0 12px" }, t("invite_hint", { n: 7 })),
+      form([h("div", { class: "two", style: "grid-template-columns:minmax(0,1fr) 180px" }, field(t("email"), iEmail), field(t("role"), Object.assign(iRole, { style: "" }))), h("div", { class: "muted sm" }, t("role_hint"))], t("invite_btn"), async () => { await invite(iEmail.value, iRole.value); }))
+      : h("div", { class: "body muted sm", style: "border-top:1px solid var(--border)" }, t("admins_only")));
 
   const cur = h("input", { type: "password", required: true, autocomplete: "current-password" }), next = h("input", { type: "password", required: true, minlength: 8, autocomplete: "new-password" });
   const pass = h("section", { class: "card" }, h("header", {}, h("h2", {}, t("change_password"))), h("div", { class: "body" }, form([h("div", { class: "two" }, field(t("current_password"), cur), field(t("new_password"), next, t("password_hint")))], t("save"),

@@ -169,7 +169,7 @@ test("inviting a teammate", async () => {
   const list = (await call("/api/invites")).data.invites;
   assert.deepEqual([list.length, list[0].email, list[0].expired, list[0].invited_by], [1, "bea@example.com", false, "Admin"]);
   assert.equal((await call(`/api/invite?token=${first.token}`, { auth: false })).status, 404);
-  assert.deepEqual((await call(`/api/invite?token=${second.token}`, { auth: false })).data, { email: "bea@example.com", invited_by: "Admin" });
+  assert.deepEqual((await call(`/api/invite?token=${second.token}`, { auth: false })).data, { email: "bea@example.com", invited_by: "Admin", role: "member" });
 
   // The teammate opens the link, signed out, and chooses a name and password. The address comes from the invitation.
   assert.equal((await call("/api/invite/accept", { method: "POST", auth: false, body: { token: second.token, name: "Bea", password: "short" } })).data.error, "weak_password");
@@ -192,4 +192,45 @@ test("inviting a teammate", async () => {
   await env.DB.prepare("UPDATE invites SET expires = 1 WHERE email = 'dora@example.com'").run();
   assert.equal((await call("/api/invite/accept", { method: "POST", auth: false, body: { token: dora.token, name: "Dora", password: "long enough" } })).data.error, "bad_invite");
   assert.equal((await call("/api/invites")).data.invites[0].expired, true);
+});
+
+test("only admins manage the team", async () => {
+  const admin = cookie;
+  assert.equal((await call("/api/session")).data.user.role, "admin"); // the account that set the dashboard up
+  const signIn = async (email) => (await call("/api/login", { method: "POST", auth: false, body: { email, password: "long enough" } })).headers.get("set-cookie").split(";")[0];
+  const bea = await signIn("bea@example.com");
+  cookie = bea;
+  assert.equal((await call("/api/session")).data.user.role, "member"); // invited without a role
+  const team = (await call("/api/users")).data;
+  assert.deepEqual([team.admin, team.users.map((u) => u.role)], [false, ["admin", "member"]]);
+  for (const [path, opts] of [["/api/invites", {}], ["/api/invites", { method: "POST", body: { email: "eve@example.com" } }], ["/api/invites/1", { method: "DELETE" }],
+    ["/api/users/1", { method: "DELETE" }], ["/api/users/2", { method: "PATCH", body: { role: "admin" } }]]) {
+    const res = await call(path, opts);
+    assert.deepEqual([res.status, res.data.error], [403, "admin_only"], `${opts.method || "GET"} ${path}`);
+  }
+  assert.equal((await call("/api/users")).data.users.length, 2); // nobody was removed
+  assert.equal((await call("/api/influencers")).status, 200); // a member still does everything else
+  assert.equal((await call("/api/settings", { method: "PUT", body: { apple_pt: "42" } })).status, 200);
+
+  cookie = admin;
+  assert.equal((await call("/api/users/1", { method: "PATCH", body: { role: "member" } })).data.error, "cannot_change_own_role");
+  assert.equal((await call("/api/users/2", { method: "PATCH", body: { role: "owner" } })).data.error, "bad_role");
+  assert.equal((await call("/api/users/99", { method: "PATCH", body: { role: "admin" } })).status, 404);
+  assert.equal((await call("/api/users/2", { method: "PATCH", body: { role: "admin" } })).status, 200);
+
+  // Promoted, Bea can invite; an invitation carries the role the new person gets.
+  cookie = bea;
+  const eve = (await call("/api/invites", { method: "POST", body: { email: "eve@example.com", role: "admin" } })).data;
+  assert.equal(eve.role, "admin");
+  assert.equal((await call(`/api/invite?token=${eve.token}`, { auth: false })).data.role, "admin");
+  const joined = await call("/api/invite/accept", { method: "POST", auth: false, body: { token: eve.token, name: "Eve", password: "long enough" } });
+  assert.equal(joined.data.user.role, "admin");
+
+  // Removed, Bea is signed out everywhere.
+  cookie = admin;
+  assert.equal((await call("/api/users/2", { method: "DELETE" })).status, 200);
+  cookie = bea;
+  assert.equal((await call("/api/users")).status, 401);
+  cookie = admin;
+  assert.deepEqual((await call("/api/users")).data.users.map((u) => [u.name, u.role]), [["Admin", "admin"], ["Eve", "admin"]]);
 });

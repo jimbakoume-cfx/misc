@@ -105,7 +105,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus); out
 .kpi .delta svg.i { width: 14px; height: 14px; stroke-width: 2.25; }
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-3); color: var(--text-2); white-space: nowrap; }
 .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.paused { background: var(--warn-bg); color: var(--warn); }
+.badge.plain::before { display: none; } .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.paused { background: var(--warn-bg); color: var(--warn); }
 .avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); display: grid; place-items: center; font-weight: 700; flex: none; }
 .avatar.big { width: 52px; height: 52px; font-size: 19px; }
 .empty { text-align: center; padding: 44px 20px; color: var(--text-3); } .empty h3 { color: var(--text); font-size: 16px; margin-bottom: 6px; } .empty .btn { margin-top: 16px; }

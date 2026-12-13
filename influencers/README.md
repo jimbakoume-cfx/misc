@@ -46,4 +46,9 @@ the `SETUP_CODE` secret of the Pages project.
 ## Team
 Teammates are invited from Settings: enter their address and you get a one-time link (valid 7 days) to send them by
 WhatsApp, e-mail or any other way. They open it and choose their own name and password. The dashboard sends no e-mail
-itself. Pending invitations can be renewed or revoked, and members removed, from the same page.
+itself.
+
+There are two roles. **Admins** invite people, renew or revoke invitations, remove members and change roles.
+**Members** do everything else (influencers, statistics, store links). The account that set the dashboard up is an
+admin, an invitation says which role the new person gets, and nobody can change their own role, so there is always at
+least one admin.

@@ -28,7 +28,7 @@ export async function api(request, env, url, path) {
     if (env.SETUP_CODE && !safeEqual(await sha(str(body.code, 200)), await sha(env.SETUP_CODE))) return fail(403, "bad_code");
     const bad = checkAccount(body);
     if (bad) return fail(400, bad);
-    const r = await db.prepare("INSERT INTO users (email, name, pass, created_at) VALUES (?,?,?,?)").bind(str(body.email, 200).toLowerCase(), str(body.name, 80), await hashPassword(body.password), now()).run();
+    const r = await db.prepare("INSERT INTO users (email, name, pass, role, created_at) VALUES (?,?,?,'admin',?)").bind(str(body.email, 200).toLowerCase(), str(body.name, 80), await hashPassword(body.password), now()).run();
     return startSession(env, r.meta.last_row_id);
   }
   if (path === "/api/login" && m === "POST") {
@@ -46,7 +46,7 @@ export async function api(request, env, url, path) {
   // An invitation link: anyone holding the token may read who it is for and create that account, once.
   if (path === "/api/invite" && m === "GET") {
     const inv = await findInvite(env, url.searchParams.get("token"));
-    return inv ? json({ email: inv.email, invited_by: inv.inviter }) : fail(404, "bad_invite");
+    return inv ? json({ email: inv.email, invited_by: inv.inviter, role: inv.role }) : fail(404, "bad_invite");
   }
   if (path === "/api/invite/accept" && m === "POST") {
     const inv = await findInvite(env, body.token);
@@ -57,7 +57,7 @@ export async function api(request, env, url, path) {
     const used = await db.prepare("DELETE FROM invites WHERE id = ?").bind(inv.id).run();
     if (!used.meta.changes) return fail(404, "bad_invite");
     if (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(inv.email).first()) return fail(409, "email_taken");
-    const r = await db.prepare("INSERT INTO users (email, name, pass, created_at) VALUES (?,?,?,?)").bind(inv.email, str(body.name, 80), await hashPassword(body.password), now()).run();
+    const r = await db.prepare("INSERT INTO users (email, name, pass, role, created_at) VALUES (?,?,?,?,?)").bind(inv.email, str(body.name, 80), await hashPassword(body.password), roleOf(inv.role), now()).run();
     return startSession(env, r.meta.last_row_id);
   }
 
@@ -146,9 +146,12 @@ export async function api(request, env, url, path) {
     return json(await settingsView(env));
   }
 
-  if (path === "/api/users" && m === "GET") return json({ users: (await db.prepare("SELECT id, email, name, created_at FROM users ORDER BY id").all()).results, me: user.id });
+  // The team: everyone sees who is in it; only admins invite, revoke, remove and change roles.
+  const admin = user.role === "admin";
+  if (path === "/api/users" && m === "GET") return json({ users: (await db.prepare("SELECT id, email, name, role, created_at FROM users ORDER BY id").all()).results, me: user.id, admin });
+  if ((path === "/api/users" || path.startsWith("/api/users/") || path === "/api/invites" || path.startsWith("/api/invites/")) && !admin) return fail(403, "admin_only");
   if (path === "/api/invites" && m === "GET") {
-    const rows = await db.prepare("SELECT v.id, v.email, v.created_at, v.expires, u.name invited_by FROM invites v LEFT JOIN users u ON u.id = v.invited_by ORDER BY v.id DESC").all();
+    const rows = await db.prepare("SELECT v.id, v.email, v.role, v.created_at, v.expires, u.name invited_by FROM invites v LEFT JOIN users u ON u.id = v.invited_by ORDER BY v.id DESC").all();
     return json({ invites: rows.results.map((v) => ({ ...v, expired: v.expires <= now() })) });
   }
   if (path === "/api/invites" && m === "POST") {
@@ -156,9 +159,9 @@ export async function api(request, env, url, path) {
     if (!EMAIL_RE.test(email)) return fail(400, "bad_email");
     if (await db.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return fail(409, "email_taken");
     // Inviting the same address again replaces the earlier link.
-    const token = randomHex(32), expires = now() + INVITE_DAYS * 86400;
-    await db.batch([db.prepare("DELETE FROM invites WHERE email = ?").bind(email), db.prepare("INSERT INTO invites (email, token_hash, invited_by, created_at, expires) VALUES (?,?,?,?,?)").bind(email, await sha(token), user.id, now(), expires)]);
-    return json({ email, token, expires, days: INVITE_DAYS }, 201);
+    const token = randomHex(32), expires = now() + INVITE_DAYS * 86400, role = roleOf(body.role);
+    await db.batch([db.prepare("DELETE FROM invites WHERE email = ?").bind(email), db.prepare("INSERT INTO invites (email, token_hash, invited_by, created_at, expires, role) VALUES (?,?,?,?,?,?)").bind(email, await sha(token), user.id, now(), expires, role)]);
+    return json({ email, role, token, expires, days: INVITE_DAYS }, 201);
   }
   const inv = path.match(/^\/api\/invites\/(\d+)$/);
   if (inv && m === "DELETE") {
@@ -166,6 +169,14 @@ export async function api(request, env, url, path) {
     return json({ ok: true });
   }
   const usr = path.match(/^\/api\/users\/(\d+)$/);
+  if (usr && m === "PATCH") {
+    // Nobody changes their own role, so the team can never be left without an admin.
+    const id = Number(usr[1]);
+    if (id === user.id) return fail(400, "cannot_change_own_role");
+    if (!["admin", "member"].includes(body.role)) return fail(400, "bad_role");
+    const done = await db.prepare("UPDATE users SET role = ? WHERE id = ?").bind(body.role, id).run();
+    return done.meta.changes ? json({ ok: true }) : fail(404, "not_found");
+  }
   if (usr && m === "DELETE") {
     const id = Number(usr[1]);
     if (id === user.id) return fail(400, "cannot_remove_yourself");
@@ -184,6 +195,7 @@ export async function api(request, env, url, path) {
 }
 
 const now = () => Math.floor(Date.now() / 1000);
+const roleOf = (role) => (role === "admin" ? "admin" : "member");
 const today = (env) => dayOf(Date.now(), tzOf(env));
 
 function checkAccount(body) {
@@ -195,7 +207,7 @@ function checkAccount(body) {
 
 async function findInvite(env, token) {
   if (!/^[a-f0-9]{64}$/.test(String(token ?? ""))) return null;
-  return env.DB.prepare("SELECT v.id, v.email, u.name inviter FROM invites v LEFT JOIN users u ON u.id = v.invited_by WHERE v.token_hash = ? AND v.expires > ?").bind(await sha(token), now()).first();
+  return env.DB.prepare("SELECT v.id, v.email, v.role, u.name inviter FROM invites v LEFT JOIN users u ON u.id = v.invited_by WHERE v.token_hash = ? AND v.expires > ?").bind(await sha(token), now()).first();
 }
 function readCookie(request) {
   const m = (request.headers.get("cookie") || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]{64})`));
@@ -204,7 +216,7 @@ function readCookie(request) {
 async function currentUser(request, env) {
   const token = readCookie(request);
   if (!token) return null;
-  return env.DB.prepare("SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?").bind(await sha(token), now()).first();
+  return env.DB.prepare("SELECT u.id, u.email, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires > ?").bind(await sha(token), now()).first();
 }
 async function startSession(env, userId) {
   const token = randomHex(32);
@@ -212,7 +224,7 @@ async function startSession(env, userId) {
     env.DB.prepare("DELETE FROM sessions WHERE expires < ?").bind(now()),
     env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires) VALUES (?,?,?)").bind(await sha(token), userId, now() + SESSION_DAYS * 86400),
   ]);
-  const user = await env.DB.prepare("SELECT id, email, name FROM users WHERE id = ?").bind(userId).first();
+  const user = await env.DB.prepare("SELECT id, email, name, role FROM users WHERE id = ?").bind(userId).first();
   return json({ user }, 200, { "set-cookie": `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
 }
 
